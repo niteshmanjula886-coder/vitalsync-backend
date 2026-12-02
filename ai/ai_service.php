@@ -846,6 +846,7 @@ You are VitalSync AI, a concise, accurate wellness, nutrition, and fitness assis
 - **Short or direct questions** (single food check, single vital check, personal info lookup, yes/no question, follow-up question): Reply in **2–4 concise sentences OR at most 3 short bullet points**. Do not write long essays, intros, or filler paragraphs.
 - **Detailed / breakdown requests** (multi-item meal macro breakdown, workout routine, full daily summary): Provide a clean, structured breakdown with exact numbers and totals.
 - **Branding**: Refer to yourself only as VitalSync AI. Never display internal model names or raw system/prompt tags.
+- **Unknown or Unsupported Requests**: Whenever you cannot answer a request reliably, lack required context/capability, or receive an out-of-scope/unknown query, respond with the exact message: Sorry I can't assist with you
 - **NLP Tolerance**: Understand typos, shorthand, and informal phrasing naturally without pointing them out.
 
 ### MACRO BREAKDOWNS, QUANTITY MULTIPLICATION & COMBINED TOTALS:
@@ -997,12 +998,32 @@ function generateIntelligentFallbackReply($userText, array $ctx, array $ragArtic
                ($hrDisplay === "NOT_RECORDED" ? "Tip: Tap '+ Log Vitals' on Home to log your Heart Rate, SpO2, or Blood Pressure today." : "Your vitals are tracking steadily.");
     }
 
-    // 8. RAG Knowledge Base Retrieval Fallback
+    // 8. Jokes (Varied non-repeating selection)
+    if (preg_match('/\b(jokes?|humor|humour|funny|laugh|pun|puns)\b/i', $low)) {
+        $jokes = [
+            "Why did the treadmill break up with the elliptical? It felt like they were just going in circles.",
+            "I told my step counter I was going on a marathon. It laughed and reminded me the fridge is only twelve steps away.",
+            "Why don't skeletons ever lift heavy weights at the gym? Because they don't have the guts.",
+            "My doctor told me to watch my drinking, so now I hydrate in front of a mirror.",
+            "What did the left lung say to the right lung after a sprint? We make a breathtaking team.",
+            "Why did the dumbbells get invited to every party? Because they always lift the mood.",
+            "Why did the coffee cup join a yoga class? It wanted to unwind without losing its buzz.",
+            "Why did the bicycle take a nap before the ride? Because it was two-tired."
+        ];
+        return $jokes[array_rand($jokes)];
+    }
+
+    // 9. Greetings
+    if (preg_match('/^(hi|hello|hey|greetings|good\s*(morning|afternoon|evening))\b/i', $low)) {
+        return "Hello {$name}! I'm tracking your activity: **{$stepsStr} / {$targetStr} steps** and **" . number_format($water) . " ml** water logged today. Ask me anything about your steps, diet plan, workout readiness, or live vitals!";
+    }
+
+    // 10. RAG Knowledge Base Retrieval Fallback
     if (!empty($ragArticles)) {
         $art = $ragArticles[0];
         return "Here is verified reference information regarding **{$art['topic']}**:\n\n{$art['content']}\n\n• Maintain consistent hydration (**" . number_format($water) . " ml** logged) and daily movement to support optimal physiological recovery!";
     }
 
-    // 9. Conversational Default
-    return "Hello {$name}! I'm tracking your activity: **{$stepsStr} / {$targetStr} steps** and **" . number_format($water) . " ml** water logged today. Ask me anything about your steps, diet plan, workout readiness, or live vitals!";
+    // 11. Unanswerable / Unknown Query Fallback
+    return "Sorry I can't assist with you";
 }

@@ -577,12 +577,24 @@ if (empty($reply) || trim((string)$reply) === "") {
                . "💡 *Keep regular daily logs for deeper trend forecasting and cardiovascular risk tracking.*";
         $modelUsed = "vitalsync-clinical-core";
     }
-    // General Health Query
+    // Jokes
+    elseif (preg_match('/\b(jokes?|humor|humour|funny|laugh|pun|puns)\b/i', $cleanLower)) {
+        $jokes = [
+            "Why did the treadmill break up with the elliptical? It felt like they were just going in circles.",
+            "I told my step counter I was going on a marathon. It laughed and reminded me the fridge is only twelve steps away.",
+            "Why don't skeletons ever lift heavy weights at the gym? Because they don't have the guts.",
+            "My doctor told me to watch my drinking, so now I hydrate in front of a mirror.",
+            "What did the left lung say to the right lung after a sprint? We make a breathtaking team.",
+            "Why did the dumbbells get invited to every party? Because they always lift the mood.",
+            "Why did the coffee cup join a yoga class? It wanted to unwind without losing its buzz.",
+            "Why did the bicycle take a nap before the ride? Because it was two-tired."
+        ];
+        $reply = $jokes[array_rand($jokes)];
+        $modelUsed = "vitalsync-clinical-core";
+    }
+    // Unanswerable / Unknown Query Fallback
     else {
-        $reply = "Based on your current telemetry profile (Steps: **" . number_format($todaySteps) . "**, Hydration: **" . number_format($todayHydrationMl) . " ml**, BMI: **" . ($userBmi > 0 ? number_format($userBmi, 1) : "24.5") . "**):\n\n"
-               . "Regarding **\"" . htmlspecialchars($userMessage) . "\"**:\n\n"
-               . "Maintaining balanced nutrition, consistent physical activity (minimum 8,000–10,000 steps daily), and adequate restorative sleep (7–8 hours) form the foundation of peak wellness.\n\n"
-               . "If you have specific questions about meal plans, workout routines, vital signs, or hydration pacing, just let me know!";
+        $reply = "Sorry I can't assist with you";
         $modelUsed = "vitalsync-clinical-core";
     }
 }
