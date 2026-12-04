@@ -5,38 +5,44 @@ $username = "root";
 $password = "";
 $database = "vitalsync";
 
-try {
-    $conn = @new mysqli($host, $username, $password, $database);
-    if ($conn->connect_error) {
-        $database = "vitalsync_db";
-        $conn = @new mysqli($host, $username, $password, $database);
+function respondDbConnectionError($detail = "") {
+    if ($detail !== "") {
+        error_log("VitalSync database connection failed: " . $detail);
     }
-} catch (\Throwable $e) {
-    try {
-        $database = "vitalsync_db";
-        $conn = new mysqli($host, $username, $password, $database);
-    } catch (\Throwable $e2) {
-        error_log("VitalSync database connection failed: " . $e2->getMessage());
-
+    if (!headers_sent()) {
         http_response_code(500);
         header("Content-Type: application/json; charset=UTF-8");
+        header("Access-Control-Allow-Origin: *");
+        header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
+        header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Tunnel-Skip-Anti-Abuse");
+    }
+    echo json_encode([
+        "success" => false,
+        "status" => "error",
+        "message" => "Database connection error: MySQL server on localhost:3306 is unreachable. Check XAMPP MySQL."
+    ], JSON_UNESCAPED_SLASHES);
+    exit();
+}
 
-        echo json_encode([
-            "success" => false,
-            "message" => "Database connection error"
-        ], JSON_UNESCAPED_SLASHES);
-        exit();
+$conn = null;
+foreach (["vitalsync", "vitalsync_db"] as $candidateDb) {
+    $tmp = mysqli_init();
+    if ($tmp) {
+        $tmp->options(MYSQLI_OPT_CONNECT_TIMEOUT, 5);
+        try {
+            if (@$tmp->real_connect($host, $username, $password, $candidateDb)) {
+                $conn = $tmp;
+                $database = $candidateDb;
+                break;
+            }
+        } catch (\Throwable $e) {
+            error_log("VitalSync DB attempt ($candidateDb): " . $e->getMessage());
+        }
     }
 }
 
-if ($conn->connect_error) {
-    http_response_code(500);
-    header("Content-Type: application/json; charset=UTF-8");
-    echo json_encode([
-        "success" => false,
-        "message" => "Database connection error"
-    ], JSON_UNESCAPED_SLASHES);
-    exit();
+if (!$conn || $conn->connect_error) {
+    respondDbConnectionError($conn ? $conn->connect_error : "Unable to connect to MySQL");
 }
 
 $conn->set_charset("utf8mb4");
@@ -187,11 +193,19 @@ function initVitalSyncMasterSchema(mysqli $conn): void {
     if ($chkChatSess && $chkChatSess->num_rows === 0) {
         @$conn->query("ALTER TABLE `ai_chat_messages` ADD COLUMN `session_id` BIGINT UNSIGNED DEFAULT NULL AFTER `user_id`, ADD INDEX `idx_ai_chat_session` (`user_id`, `session_id`, `created_at`)");
     }
-    @$conn->query("ALTER TABLE `ai_chat_messages` MODIFY COLUMN `message` TEXT NULL");
+    $chkChatMsg = $conn->query("SHOW COLUMNS FROM `ai_chat_messages` LIKE 'message'");
+    if ($chkChatMsg && ($rowMsg = $chkChatMsg->fetch_assoc())) {
+        if (strtoupper((string)($rowMsg["Null"] ?? "")) !== "YES") {
+            @$conn->query("ALTER TABLE `ai_chat_messages` MODIFY COLUMN `message` TEXT NULL");
+        }
+    }
 }
 
 try {
-    initVitalSyncMasterSchema($conn);
+    $chkReady = @$conn->query("SHOW TABLES LIKE 'ai_chat_sessions'");
+    if (!$chkReady || $chkReady->num_rows === 0) {
+        initVitalSyncMasterSchema($conn);
+    }
 } catch (\Throwable $e) {
     error_log("Schema init warning: " . $e->getMessage());
 }

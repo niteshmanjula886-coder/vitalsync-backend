@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . "/../config/auth_middleware.php";
+require_once __DIR__ . "/nutrition/ifct_usda_engine.php";
 
 $conn->query("
     CREATE TABLE IF NOT EXISTS gym_nutrition_logs (
@@ -544,61 +545,7 @@ function parseAndScaleItem($rawToken) {
  * and sums them together into a final combined total.
  */
 function processMultiItemNutrition($foodDescription) {
-    $tokens = splitFoodItems($foodDescription);
-    $totalCalories = 0;
-    $totalProtein = 0.0;
-    $totalCarbs = 0.0;
-    $totalFats = 0.0;
-    $feedbacks = [];
-    $allMatched = true;
-    $unmatchedTokens = [];
-
-    foreach ($tokens as $token) {
-        $item = parseAndScaleItem($token);
-        if ($item["matched"]) {
-            $totalCalories += $item["calories"];
-            $totalProtein += $item["protein_g"];
-            $totalCarbs += $item["carbs_g"];
-            $totalFats += $item["fats_g"];
-            if (!empty($item["ai_feedback"])) {
-                $feedbacks[] = $item["ai_feedback"];
-            }
-        } else {
-            $allMatched = false;
-            $unmatchedTokens[] = $token;
-            // Apply proportional gram scaling baseline for unlisted foods with gram weights
-            if ($item["parsedGrams"] !== null && $item["parsedGrams"] > 0) {
-                $scale = $item["parsedGrams"] / 100.0;
-                $cal = (int)round(120.0 * $scale);
-                $p = round(5.0 * $scale, 1);
-                $c = round(18.0 * $scale, 1);
-                $f = round(3.0 * $scale, 1);
-                $totalCalories += $cal;
-                $totalProtein += $p;
-                $totalCarbs += $c;
-                $totalFats += $f;
-            }
-        }
-    }
-
-    $feedback = "";
-    if (!empty($feedbacks)) {
-        $feedback = end($feedbacks);
-        if (count($tokens) > 1) {
-            $feedback = "Meal logged: " . (int)$totalCalories . " kcal, " . round($totalProtein, 1) . "g protein, " . round($totalCarbs, 1) . "g carbs, " . round($totalFats, 1) . "g fats. " . $feedback;
-        }
-    }
-
-    return [
-        "all_matched" => $allMatched,
-        "tokens" => $tokens,
-        "unmatched_tokens" => $unmatchedTokens,
-        "calories" => (int)round($totalCalories),
-        "protein_g" => round($totalProtein, 1),
-        "carbs_g" => round($totalCarbs, 1),
-        "fats_g" => round($totalFats, 1),
-        "ai_feedback" => $feedback
-    ];
+    return processMultiItemNutritionIfctUsda((string)$foodDescription);
 }
 
 $calories = 0;

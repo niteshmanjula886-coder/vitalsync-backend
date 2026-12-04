@@ -11,7 +11,7 @@ if (isset($_SERVER["REQUEST_METHOD"]) && $_SERVER["REQUEST_METHOD"] === "OPTIONS
     exit;
 }
 
-set_time_limit(35);
+set_time_limit(60);
 
 require_once __DIR__ . "/../config/auth_middleware.php";
 require_once __DIR__ . "/ai_service.php";
@@ -64,44 +64,30 @@ $targetWaterMl = ($targetWaterParam !== null && $targetWaterParam > 0) ? $target
 if ($hydrationParam !== null && $hydrationParam >= 0) {
     $todayMl = $hydrationParam;
 } else {
-    // Sum today's entries directly from hydration_logs using DATE(created_at) = CURDATE()
+    $todayStr = date("Y-m-d");
     $hStmt = $conn->prepare(
-        "SELECT COALESCE(SUM(amount_ml), 0) AS today_ml,
-                COALESCE(MAX(target_ml), 2500) AS target_ml
+        "SELECT COALESCE(SUM(COALESCE(volume_ml, intake_ml, amount_ml, 0)), 0) AS today_ml
          FROM hydration_logs 
-         WHERE user_id = ? AND DATE(created_at) = CURDATE()"
+         WHERE user_id = ? AND (log_date = ? OR logged_date = ? OR date_string = ? OR DATE(logged_at) = ? OR DATE(created_at) = ?)"
     );
     if ($hStmt) {
-        $hStmt->bind_param("i", $userId);
+        $hStmt->bind_param("isssss", $userId, $todayStr, $todayStr, $todayStr, $todayStr, $todayStr);
         $hStmt->execute();
         $hRes = $hStmt->get_result()->fetch_assoc();
         $hStmt->close();
         if ($hRes && (int)$hRes["today_ml"] > 0) {
             $todayMl = (int)$hRes["today_ml"];
-            if ($targetWaterParam === null && !empty($hRes["target_ml"]) && (int)$hRes["target_ml"] > 0) {
-                $targetWaterMl = (int)$hRes["target_ml"];
-            }
         }
     }
-
-    // Fallback: Check other date columns or recent log if 0
-    if ($todayMl === 0) {
-        $hStmt2 = $conn->prepare(
-            "SELECT COALESCE(SUM(COALESCE(amount_ml, volume_ml, intake_ml, 0)), 0) AS today_ml,
-                    COALESCE(MAX(target_ml), 2500) AS target_ml
-             FROM hydration_logs 
-             WHERE user_id = ? AND (log_date = CURDATE() OR logged_date = CURDATE() OR DATE(logged_at) = CURDATE())"
-        );
-        if ($hStmt2) {
-            $hStmt2->bind_param("i", $userId);
-            $hStmt2->execute();
-            $hRes2 = $hStmt2->get_result()->fetch_assoc();
-            $hStmt2->close();
-            if ($hRes2 && (int)$hRes2["today_ml"] > 0) {
-                $todayMl = (int)$hRes2["today_ml"];
-                if ($targetWaterParam === null && !empty($hRes2["target_ml"]) && (int)$hRes2["target_ml"] > 0) {
-                    $targetWaterMl = (int)$hRes2["target_ml"];
-                }
+    if ($targetWaterParam === null) {
+        $hgGoalStmt = $conn->prepare("SELECT daily_target_ml FROM hydration_goals WHERE user_id = ? LIMIT 1");
+        if ($hgGoalStmt) {
+            $hgGoalStmt->bind_param("i", $userId);
+            $hgGoalStmt->execute();
+            $hgGoalRow = $hgGoalStmt->get_result()->fetch_assoc();
+            $hgGoalStmt->close();
+            if ($hgGoalRow && !empty($hgGoalRow["daily_target_ml"]) && (int)$hgGoalRow["daily_target_ml"] > 0) {
+                $targetWaterMl = (int)$hgGoalRow["daily_target_ml"];
             }
         }
     }
@@ -250,68 +236,12 @@ if (!empty($sleepTextParam) && $sleepTextParam !== "--" && strtolower($sleepText
     }
 }
 
-// 5. Resolve Today's Steps and Step Goal
+// 5. Resolve Today's Steps and Step Goal (Single Source of Truth)
 $stepsParam = isset($_GET["steps"]) ? (int)$_GET["steps"] : (isset($_POST["steps"]) ? (int)$_POST["steps"] : null);
 $stepGoalParam = isset($_GET["step_goal"]) ? (int)$_GET["step_goal"] : (isset($_POST["step_goal"]) ? (int)$_POST["step_goal"] : null);
-$todaySteps = 0;
-$stepGoal = 8000;
-if ($stepGoalParam !== null && $stepGoalParam > 0) {
-    $stepGoal = $stepGoalParam;
-} else {
-    try {
-        $agGoal = 0; $agUpdated = null;
-        $agStmt = $conn->prepare("SELECT daily_step_goal, updated_at FROM activity_goals WHERE user_id = ? LIMIT 1");
-        if ($agStmt) {
-            $agStmt->bind_param("i", $userId);
-            $agStmt->execute();
-            $agRes = $agStmt->get_result()->fetch_assoc();
-            $agStmt->close();
-            if (!empty($agRes["daily_step_goal"]) && (int)$agRes["daily_step_goal"] > 0) {
-                $agGoal = (int)$agRes["daily_step_goal"];
-                $agUpdated = $agRes["updated_at"] ?? null;
-            }
-        }
-        $hgGoal = 0; $hgUpdated = null;
-        $sgStmt = $conn->prepare("SELECT target_steps, target_water_ml, updated_at FROM user_health_goals WHERE user_id = ? LIMIT 1");
-        if ($sgStmt) {
-            $sgStmt->bind_param("i", $userId);
-            $sgStmt->execute();
-            $sgRes = $sgStmt->get_result()->fetch_assoc();
-            $sgStmt->close();
-            if (!empty($sgRes["target_steps"]) && (int)$sgRes["target_steps"] > 0) {
-                $hgGoal = (int)$sgRes["target_steps"];
-                $hgUpdated = $sgRes["updated_at"] ?? null;
-            }
-            if ($targetWaterParam === null && $todayMl === 0 && !empty($sgRes["target_water_ml"]) && (int)$sgRes["target_water_ml"] > 0) {
-                $targetWaterMl = (int)$sgRes["target_water_ml"];
-            }
-        }
-        if ($agGoal > 0 && $hgGoal > 0) {
-            $stepGoal = ($hgUpdated !== null && $agUpdated !== null && strtotime($hgUpdated) > strtotime($agUpdated)) ? $hgGoal : $agGoal;
-        } elseif ($agGoal > 0) {
-            $stepGoal = $agGoal;
-        } elseif ($hgGoal > 0) {
-            $stepGoal = $hgGoal;
-        }
-    } catch (\Exception $e) {}
-}
-
-if ($stepsParam !== null && $stepsParam >= 0) {
-    $todaySteps = $stepsParam;
-} else {
-    $actStmt = $conn->prepare(
-        "SELECT COALESCE(SUM(steps), 0) AS total_steps
-         FROM activity_sessions
-         WHERE user_id = ? AND DATE(start_time) = CURDATE()"
-    );
-    if ($actStmt) {
-        $actStmt->bind_param("i", $userId);
-        $actStmt->execute();
-        $actRes = $actStmt->get_result()->fetch_assoc();
-        $actStmt->close();
-        $todaySteps = (int)($actRes["total_steps"] ?? 0);
-    }
-}
+$stepSnapCtx = resolveDailyStepsSnapshot($conn, $userId, date("Y-m-d"));
+$stepGoal = ($stepGoalParam !== null && $stepGoalParam > 0) ? $stepGoalParam : $stepSnapCtx["goal"];
+$todaySteps = ($stepsParam !== null && $stepsParam >= 0) ? $stepsParam : $stepSnapCtx["steps"];
 
 // 6. Fetch Real-Time / Today's Biometrics Only (NEVER inject fake defaults like 72 / 98 / 120/80)
 $hrParam = isset($_GET["heart_rate"]) ? (int)$_GET["heart_rate"] : (isset($_POST["heart_rate"]) ? (int)$_POST["heart_rate"] : null);
@@ -799,8 +729,11 @@ $rawResponse = false;
 $httpCode = 0;
 $curlErr = "";
 
-if (function_exists("curl_init")) {
-    $ch = curl_init(OLLAMA_BASE_URL . "/api/generate");
+$resolvedOllamaUrl = OLLAMA_BASE_URL;
+$ollamaUp = isOllamaReachable($resolvedOllamaUrl);
+
+if ($ollamaUp && function_exists("curl_init")) {
+    $ch = curl_init(rtrim($resolvedOllamaUrl, "/") . "/api/generate");
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
@@ -810,17 +743,20 @@ if (function_exists("curl_init")) {
             "Content-Length: " . strlen($payload)
         ],
         CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 120
+        CURLOPT_TIMEOUT => 20
     ]);
 
     $rawResponse = curl_exec($ch);
     $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curlErr = curl_error($ch);
     curl_close($ch);
-} else {
+} elseif ($ollamaUp) {
     $errno = 0;
     $errstr = "";
-    $sock = @fsockopen("127.0.0.1", 11434, $errno, $errstr, 2);
+    $parsedOllama = parse_url($resolvedOllamaUrl);
+    $oHost = $parsedOllama["host"] ?? "127.0.0.1";
+    $oPort = (int)($parsedOllama["port"] ?? 11434);
+    $sock = @fsockopen($oHost, $oPort, $errno, $errstr, 2);
     if ($sock) {
         fclose($sock);
         $opts = [
@@ -828,12 +764,12 @@ if (function_exists("curl_init")) {
                 "method" => "POST",
                 "header" => "Content-Type: application/json\r\nConnection: close\r\n",
                 "content" => $payload,
-                "timeout" => 5,
+                "timeout" => 20,
                 "ignore_errors" => true
             ]
         ];
         $ctx = stream_context_create($opts);
-        $rawResponse = @file_get_contents(OLLAMA_BASE_URL . "/api/generate", false, $ctx);
+        $rawResponse = @file_get_contents(rtrim($resolvedOllamaUrl, "/") . "/api/generate", false, $ctx);
         if (isset($http_response_header) && is_array($http_response_header) && isset($http_response_header[0])) {
             if (preg_match('/HTTP\/\S+\s+(\d{3})/', $http_response_header[0], $mCode)) {
                 $httpCode = (int)$mCode[1];
@@ -842,6 +778,8 @@ if (function_exists("curl_init")) {
             $httpCode = 200;
         }
     }
+} else {
+    error_log("VitalSync AI Insights: Ollama offline at " . OLLAMA_BASE_URL . "; using deterministic clinical fallback engine.");
 }
 
 if (!$curlErr && $httpCode >= 200 && $httpCode < 300 && !empty($rawResponse)) {

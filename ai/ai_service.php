@@ -2,6 +2,7 @@
 
 set_time_limit(300);
 ini_set('max_execution_time', 300);
+date_default_timezone_set("Asia/Kolkata");
 
 /**
  * VitalSync AI - Local Ollama AI Engine (qwen2.5:1.5b)
@@ -132,7 +133,13 @@ function callAiChat(array $messages, $systemPrompt = "") {
     $curlErr = "";
 
     $resolvedUrl = OLLAMA_BASE_URL;
-    isOllamaReachable($resolvedUrl);
+    if (!isOllamaReachable($resolvedUrl)) {
+        error_log("VitalSync AI: Ollama service unreachable at candidate hosts; falling back to clinical engine.");
+        return [
+            "error" => "Ollama service unavailable at " . OLLAMA_BASE_URL,
+            "text" => null
+        ];
+    }
 
     if (function_exists("curl_init")) {
         $ch = curl_init(rtrim($resolvedUrl, "/") . "/api/chat");
@@ -254,7 +261,13 @@ function streamAiChat(array $messages, $systemPrompt, callable $chunkCallback) {
         return false;
     }
 
-    $ch = curl_init(OLLAMA_BASE_URL . "/api/chat");
+    $resolvedStreamUrl = OLLAMA_BASE_URL;
+    if (!isOllamaReachable($resolvedStreamUrl)) {
+        error_log("VitalSync AI Stream: Ollama service unreachable; falling back to streamed clinical response.");
+        return false;
+    }
+
+    $ch = curl_init(rtrim($resolvedStreamUrl, "/") . "/api/chat");
     curl_setopt_array($ch, [
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => $payload,
@@ -596,15 +609,18 @@ function fetchUserHealthContext($conn, $userId) {
         }
     } catch (\Exception $e) {}
 
-    // 3. Latest Live Vitals with timestamps (Heart Rate, Blood Pressure, SpO2)
+    $today = date("Y-m-d");
+    $yesterday = date("Y-m-d", strtotime("-1 day"));
+
+    // 3. Today's Live Vitals Only (matches vitals/summary.php & prevents stale historical vitals leaking into daily overview)
     $vStmt = $conn->prepare(
         "SELECT heart_rate, spo2, systolic_bp, diastolic_bp, logged_at 
          FROM vitals_logs 
-         WHERE user_id = ?
-         ORDER BY logged_at DESC LIMIT 1"
+         WHERE user_id = ? AND DATE(logged_at) = ?
+         ORDER BY logged_at DESC, id DESC LIMIT 1"
     );
     if ($vStmt) {
-        $vStmt->bind_param("i", $userId);
+        $vStmt->bind_param("is", $userId, $today);
         $vStmt->execute();
         $vRes = $vStmt->get_result()->fetch_assoc();
         $vStmt->close();
@@ -627,10 +643,10 @@ function fetchUserHealthContext($conn, $userId) {
         }
     }
 
-    // Check vitals_readings for latest recorded individual vitals (including Health Connect syncs)
-    $vrStmt = $conn->prepare("SELECT value_numeric, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'heart_rate' ORDER BY recorded_at DESC LIMIT 1");
+    // Check today's vitals_readings (for metrics logged individually or via Health Connect)
+    $vrStmt = $conn->prepare("SELECT value_numeric, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'heart_rate' AND DATE(recorded_at) = ? ORDER BY recorded_at DESC, id DESC LIMIT 1");
     if ($vrStmt) {
-        $vrStmt->bind_param("i", $userId);
+        $vrStmt->bind_param("is", $userId, $today);
         $vrStmt->execute();
         $val = $vrStmt->get_result()->fetch_assoc();
         $vrStmt->close();
@@ -640,9 +656,9 @@ function fetchUserHealthContext($conn, $userId) {
         }
     }
 
-    $vsStmt = $conn->prepare("SELECT value_numeric, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'spo2' ORDER BY recorded_at DESC LIMIT 1");
+    $vsStmt = $conn->prepare("SELECT value_numeric, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'spo2' AND DATE(recorded_at) = ? ORDER BY recorded_at DESC, id DESC LIMIT 1");
     if ($vsStmt) {
-        $vsStmt->bind_param("i", $userId);
+        $vsStmt->bind_param("is", $userId, $today);
         $vsStmt->execute();
         $val = $vsStmt->get_result()->fetch_assoc();
         $vsStmt->close();
@@ -653,9 +669,9 @@ function fetchUserHealthContext($conn, $userId) {
         }
     }
 
-    $vbpStmt = $conn->prepare("SELECT value_numeric, value_secondary, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'blood_pressure' ORDER BY recorded_at DESC LIMIT 1");
+    $vbpStmt = $conn->prepare("SELECT value_numeric, value_secondary, recorded_at FROM vitals_readings WHERE user_id = ? AND reading_type = 'blood_pressure' AND DATE(recorded_at) = ? ORDER BY recorded_at DESC, id DESC LIMIT 1");
     if ($vbpStmt) {
-        $vbpStmt->bind_param("i", $userId);
+        $vbpStmt->bind_param("is", $userId, $today);
         $vbpStmt->execute();
         $val = $vbpStmt->get_result()->fetch_assoc();
         $vbpStmt->close();
@@ -666,9 +682,9 @@ function fetchUserHealthContext($conn, $userId) {
     }
 
     // Resting Heart Rate Baseline (TODAY)
-    $rStmt = $conn->prepare("SELECT MIN(heart_rate) as resting_hr FROM vitals_logs WHERE user_id = ? AND DATE(logged_at) = CURDATE() AND heart_rate >= 45 AND heart_rate <= 110");
+    $rStmt = $conn->prepare("SELECT MIN(heart_rate) as resting_hr FROM vitals_logs WHERE user_id = ? AND DATE(logged_at) = ? AND heart_rate >= 45 AND heart_rate <= 110");
     if ($rStmt) {
-        $rStmt->bind_param("i", $userId);
+        $rStmt->bind_param("is", $userId, $today);
         $rStmt->execute();
         $rRes = $rStmt->get_result()->fetch_assoc();
         $rStmt->close();
@@ -679,23 +695,30 @@ function fetchUserHealthContext($conn, $userId) {
         }
     }
 
-    // 4. Daily Steps & Latest Activity / Cycling Session
-    $today = date("Y-m-d");
-    $actStmt = $conn->prepare(
-        "SELECT COALESCE(SUM(steps), 0) AS total_steps,
-                COALESCE(SUM(distance_km), 0) AS total_dist,
-                COALESCE(SUM(calories_burned), 0) AS total_cal
-         FROM activity_sessions 
-         WHERE user_id = ? AND DATE(start_time) = ?"
-    );
-    if ($actStmt) {
-        $actStmt->bind_param("is", $userId, $today);
-        $actStmt->execute();
-        $actRes = $actStmt->get_result()->fetch_assoc();
-        $actStmt->close();
-        $ctx["steps_current"] = (int)($actRes["total_steps"] ?? 0);
-        $ctx["today_distance_km"] = round((float)($actRes["total_dist"] ?? 0), 2);
-        $ctx["today_activity_calories"] = (int)($actRes["total_cal"] ?? 0);
+    // 4. Daily Steps & Latest Activity / Cycling Session (Single Source of Truth)
+    if (function_exists('resolveDailyStepsSnapshot')) {
+        $stepSnap = resolveDailyStepsSnapshot($conn, $userId, $today);
+        $ctx["steps_current"] = $stepSnap["steps"];
+        $ctx["steps_target"] = $stepSnap["goal"];
+        $ctx["today_distance_km"] = $stepSnap["distance_km"];
+        $ctx["today_activity_calories"] = $stepSnap["calories_kcal"];
+    } else {
+        $actStmt = $conn->prepare(
+            "SELECT COALESCE(SUM(steps), 0) AS total_steps,
+                    COALESCE(SUM(distance_km), 0) AS total_dist,
+                    COALESCE(SUM(calories_burned), 0) AS total_cal
+             FROM activity_sessions 
+             WHERE user_id = ? AND DATE(start_time) = ?"
+        );
+        if ($actStmt) {
+            $actStmt->bind_param("is", $userId, $today);
+            $actStmt->execute();
+            $actRes = $actStmt->get_result()->fetch_assoc();
+            $actStmt->close();
+            $ctx["steps_current"] = (int)($actRes["total_steps"] ?? 0);
+            $ctx["today_distance_km"] = round((float)($actRes["total_dist"] ?? 0), 2);
+            $ctx["today_activity_calories"] = (int)($actRes["total_cal"] ?? 0);
+        }
     }
 
     $laStmt = $conn->prepare(
@@ -731,14 +754,14 @@ function fetchUserHealthContext($conn, $userId) {
         $ctx["recent_activity_zone"] = "Resting / Sedentary";
     }
 
-    // 6. Today's Hydration
+    // 6. Today's Hydration (matches vitals/summary.php across all date columns)
     $hStmt = $conn->prepare(
         "SELECT COALESCE(SUM(COALESCE(volume_ml, intake_ml, amount_ml, 0)), 0) AS total_ml
          FROM hydration_logs 
-         WHERE user_id = ? AND (log_date = ? OR date_string = ? OR DATE(logged_at) = ?)"
+         WHERE user_id = ? AND (log_date = ? OR logged_date = ? OR date_string = ? OR DATE(logged_at) = ? OR DATE(created_at) = ?)"
     );
     if ($hStmt) {
-        $hStmt->bind_param("isss", $userId, $today, $today, $today);
+        $hStmt->bind_param("isssss", $userId, $today, $today, $today, $today, $today);
         $hStmt->execute();
         $hRes = $hStmt->get_result()->fetch_assoc();
         $hStmt->close();
@@ -747,26 +770,40 @@ function fetchUserHealthContext($conn, $userId) {
         }
     }
 
-    // 7. Latest Sleep
+    // 7. Last Night / Today's Sleep (matches vitals/summary.php across sleep_logs & sleep_records)
+    $sRow = null;
     $sStmt = $conn->prepare(
-        "SELECT duration_minutes, quality_score, log_date 
-         FROM sleep_logs 
-         WHERE user_id = ? 
+        "SELECT duration_minutes, COALESCE(quality_score, 0) AS sleep_score
+         FROM sleep_logs
+         WHERE user_id = ? AND (logged_at = ? OR logged_at = ? OR logged_date = ? OR logged_date = ?)
          ORDER BY id DESC LIMIT 1"
     );
     if ($sStmt) {
-        $sStmt->bind_param("i", $userId);
+        $sStmt->bind_param("issss", $userId, $today, $yesterday, $today, $yesterday);
         $sStmt->execute();
-        $sRes = $sStmt->get_result()->fetch_assoc();
+        $sRow = $sStmt->get_result()->fetch_assoc();
         $sStmt->close();
-        if ($sRes && (int)$sRes["duration_minutes"] > 0) {
-            $durM = (int)$sRes["duration_minutes"];
-            $h = floor($durM / 60);
-            $m = $durM % 60;
-            $score = $sRes["quality_score"] ? " (Score: {$sRes['quality_score']}/100)" : "";
-            $ctx["last_sleep_hours"] = "{$h}h {$m}m{$score}";
-            $ctx["last_sleep_score"] = $sRes["quality_score"];
+    }
+    if (!$sRow) {
+        $srStmt = $conn->prepare(
+            "SELECT duration_minutes, COALESCE(sleep_score, 0) AS sleep_score
+             FROM sleep_records
+             WHERE user_id = ? AND (date_string = ? OR date_string = ?)
+             ORDER BY date_string DESC, id DESC LIMIT 1"
+        );
+        if ($srStmt) {
+            $srStmt->bind_param("iss", $userId, $today, $yesterday);
+            $srStmt->execute();
+            $sRow = $srStmt->get_result()->fetch_assoc();
+            $srStmt->close();
         }
+    }
+    if ($sRow && (int)($sRow["duration_minutes"] ?? 0) > 0) {
+        $durM = (int)$sRow["duration_minutes"];
+        $h = intdiv($durM, 60);
+        $m = $durM % 60;
+        $ctx["last_sleep_hours"] = "{$h}h {$m}m";
+        $ctx["last_sleep_score"] = (int)$sRow["sleep_score"] > 0 ? (int)$sRow["sleep_score"] : null;
     }
 
     // 8. Today's Logged Nutrition Macros (gym_nutrition_logs + meal_entries)

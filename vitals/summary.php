@@ -282,90 +282,18 @@ if ($spo2Row) {
     ];
 }
 
-// 4. Today's Steps & Goal (sync across activity_goals & user_health_goals)
-$sgRow = null;
-$stepGoalStmt = $conn->prepare("SELECT daily_step_goal, updated_at FROM activity_goals WHERE user_id = ? LIMIT 1");
-if ($stepGoalStmt) {
-    $stepGoalStmt->bind_param("i", $userId);
-    $stepGoalStmt->execute();
-    $sgRow = $stepGoalStmt->get_result()->fetch_assoc();
-    $stepGoalStmt->close();
-}
-$hgRow = null;
-$hgStmt = $conn->prepare("SELECT target_steps, updated_at FROM user_health_goals WHERE user_id = ? LIMIT 1");
-if ($hgStmt) {
-    $hgStmt->bind_param("i", $userId);
-    $hgStmt->execute();
-    $hgRow = $hgStmt->get_result()->fetch_assoc();
-    $hgStmt->close();
-}
-$agGoalVal = ($sgRow && (int)($sgRow["daily_step_goal"] ?? 0) > 0) ? (int)$sgRow["daily_step_goal"] : 0;
-$hgGoalVal = ($hgRow && (int)($hgRow["target_steps"] ?? 0) > 0) ? (int)$hgRow["target_steps"] : 0;
-if ($agGoalVal > 0 && $hgGoalVal > 0) {
-    $stepGoal = (!empty($hgRow["updated_at"]) && !empty($sgRow["updated_at"]) && strtotime($hgRow["updated_at"]) > strtotime($sgRow["updated_at"]))
-        ? $hgGoalVal : $agGoalVal;
-} elseif ($agGoalVal > 0) {
-    $stepGoal = $agGoalVal;
-} elseif ($hgGoalVal > 0) {
-    $stepGoal = $hgGoalVal;
-} else {
-    $stepGoal = 8000;
-}
-
-// 4. Today's Steps & Goal (workout_sessions first, fallback to activity_sessions, steps_logs)
-$currentSteps = 0;
-$distanceKm = 0.0;
-$caloriesBurned = 0;
-
-$wsStmt = $conn->prepare("SELECT COALESCE(SUM(steps), 0) AS total_steps, COALESCE(SUM(calories), 0) AS total_cal, COALESCE(SUM(CASE WHEN distance_km > 0 THEN distance_km ELSE distance_meters/1000.0 END), 0.0) AS total_km FROM workout_sessions WHERE user_id = ? AND DATE(start_time) = ?");
-if ($wsStmt) {
-    $wsStmt->bind_param("is", $userId, $today);
-    $wsStmt->execute();
-    $wsRow = $wsStmt->get_result()->fetch_assoc();
-    if ($wsRow && ((int)$wsRow["total_steps"] > 0 || (float)$wsRow["total_km"] > 0 || (int)$wsRow["total_cal"] > 0)) {
-        $currentSteps = (int)$wsRow["total_steps"];
-        $distanceKm = (float)$wsRow["total_km"];
-        $caloriesBurned = (int)$wsRow["total_cal"];
-    }
-    $wsStmt->close();
-}
-
-if ($currentSteps === 0) {
-    $stepStmt = $conn->prepare("SELECT COALESCE(SUM(steps), 0) AS total_steps, COALESCE(SUM(calories_burned), 0) AS total_cal, COALESCE(SUM(distance_km), 0.0) AS total_km FROM activity_sessions WHERE user_id = ? AND DATE(start_time) = ?");
-    if ($stepStmt) {
-        $stepStmt->bind_param("is", $userId, $today);
-        $stepStmt->execute();
-        $actRow = $stepStmt->get_result()->fetch_assoc();
-        if ($actRow && (int)$actRow["total_steps"] > 0) {
-            $currentSteps = (int)$actRow["total_steps"];
-            $distanceKm = (float)$actRow["total_km"];
-            $caloriesBurned = (int)$actRow["total_cal"];
-        }
-        $stepStmt->close();
-    }
-}
-
-if ($currentSteps === 0) {
-    $slStmt2 = $conn->prepare("SELECT step_count, distance_km, calories_kcal FROM steps_logs WHERE user_id = ? AND logged_date = ? LIMIT 1");
-    if ($slStmt2) {
-        $slStmt2->bind_param("is", $userId, $today);
-        $slStmt2->execute();
-        $slRow2 = $slStmt2->get_result()->fetch_assoc();
-        if ($slRow2) {
-            $currentSteps = (int)$slRow2["step_count"];
-            $distanceKm = (float)$slRow2["distance_km"];
-            $caloriesBurned = (int)$slRow2["calories_kcal"];
-        }
-        $slStmt2->close();
-    }
-}
-
-$stepsProgress = ($stepGoal > 0) ? min(100, (int)(($currentSteps / $stepGoal) * 100)) : 0;
+// 4. Today's Steps & Goal (single source of truth across workout_sessions, activity_sessions, steps_logs, vitals_readings)
+$stepSnapshot = resolveDailyStepsSnapshot($conn, $userId, $today);
+$stepGoal = $stepSnapshot["goal"];
+$currentSteps = $stepSnapshot["steps"];
+$distanceKm = $stepSnapshot["distance_km"];
+$caloriesBurned = $stepSnapshot["calories_kcal"];
+$stepsProgress = $stepSnapshot["progress_percent"];
 
 // 5. Today's Hydration
-$hydStmt = $conn->prepare("SELECT COALESCE(SUM(COALESCE(volume_ml, intake_ml, amount_ml)), 0) AS consumed_ml FROM hydration_logs WHERE user_id = ? AND (log_date = ? OR logged_date = ? OR date_string = ?)");
+$hydStmt = $conn->prepare("SELECT COALESCE(SUM(COALESCE(volume_ml, intake_ml, amount_ml)), 0) AS consumed_ml FROM hydration_logs WHERE user_id = ? AND (log_date = ? OR logged_date = ? OR date_string = ? OR DATE(logged_at) = ? OR DATE(created_at) = ?)");
 if ($hydStmt) {
-    $hydStmt->bind_param("isss", $userId, $today, $today, $today);
+    $hydStmt->bind_param("isssss", $userId, $today, $today, $today, $today, $today);
     $hydStmt->execute();
     $hRow = $hydStmt->get_result()->fetch_assoc();
     $consumedMl = (int)$hRow["consumed_ml"];

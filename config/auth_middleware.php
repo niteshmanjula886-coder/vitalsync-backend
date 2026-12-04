@@ -1,5 +1,7 @@
 <?php
 
+date_default_timezone_set("Asia/Kolkata");
+
 header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
@@ -199,6 +201,165 @@ if (!function_exists("evaluateBloodPressure")) {
             "urgency" => "NORMAL",
             "tier" => "Optimal",
             "badge_color" => "#43A047"
+        ];
+    }
+}
+
+if (!function_exists('resolveDailyStepGoal')) {
+    /**
+     * Single source of truth for daily step goal across vitals summary, activity, and AI insights.
+     */
+    function resolveDailyStepGoal(mysqli $conn, int $userId): int {
+        $agGoal = 0;
+        $agUpdated = null;
+        $agStmt = $conn->prepare("SELECT daily_step_goal, updated_at FROM activity_goals WHERE user_id = ? LIMIT 1");
+        if ($agStmt) {
+            $agStmt->bind_param("i", $userId);
+            $agStmt->execute();
+            $agRow = $agStmt->get_result()->fetch_assoc();
+            $agStmt->close();
+            if ($agRow && (int)($agRow["daily_step_goal"] ?? 0) > 0) {
+                $agGoal = (int)$agRow["daily_step_goal"];
+                $agUpdated = $agRow["updated_at"] ?? null;
+            }
+        }
+
+        $hgGoal = 0;
+        $hgUpdated = null;
+        $hgStmt = $conn->prepare("SELECT target_steps, updated_at FROM user_health_goals WHERE user_id = ? LIMIT 1");
+        if ($hgStmt) {
+            $hgStmt->bind_param("i", $userId);
+            $hgStmt->execute();
+            $hgRow = $hgStmt->get_result()->fetch_assoc();
+            $hgStmt->close();
+            if ($hgRow && (int)($hgRow["target_steps"] ?? 0) > 0) {
+                $hgGoal = (int)$hgRow["target_steps"];
+                $hgUpdated = $hgRow["updated_at"] ?? null;
+            }
+        }
+
+        if ($agGoal > 0 && $hgGoal > 0) {
+            return (!empty($hgUpdated) && !empty($agUpdated) && strtotime($hgUpdated) > strtotime($agUpdated))
+                ? $hgGoal : $agGoal;
+        }
+        if ($agGoal > 0) return $agGoal;
+        if ($hgGoal > 0) return $hgGoal;
+        return 8000;
+    }
+}
+
+if (!function_exists('resolveDailyStepsSnapshot')) {
+    /**
+     * Single source of truth for today's step count, distance, calories, active minutes, and goal progress.
+     * Mirrors Android's maxOf(...) aggregation across workout_sessions, activity_sessions, steps_logs, and vitals_readings.
+     */
+    function resolveDailyStepsSnapshot(mysqli $conn, int $userId, ?string $date = null): array {
+        $targetDate = ($date !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) ? $date : date("Y-m-d");
+        $stepGoal = resolveDailyStepGoal($conn, $userId);
+
+        $wsSteps = 0; $wsCal = 0; $wsKm = 0.0; $wsSec = 0; $wsCnt = 0;
+        $wsStmt = $conn->prepare(
+            "SELECT COALESCE(SUM(steps), 0) AS total_steps,
+                    COALESCE(SUM(calories), 0) AS total_cal,
+                    COALESCE(SUM(CASE WHEN distance_km > 0 THEN distance_km ELSE distance_meters/1000.0 END), 0.0) AS total_km,
+                    COALESCE(SUM(duration_seconds), 0) AS total_sec,
+                    COUNT(id) AS cnt
+             FROM workout_sessions
+             WHERE user_id = ? AND DATE(COALESCE(NULLIF(start_time, ''), date_string, created_at)) = ?"
+        );
+        if ($wsStmt) {
+            $wsStmt->bind_param("is", $userId, $targetDate);
+            $wsStmt->execute();
+            $wsRow = $wsStmt->get_result()->fetch_assoc();
+            $wsStmt->close();
+            if ($wsRow) {
+                $wsSteps = max(0, (int)($wsRow["total_steps"] ?? 0));
+                $wsCal = max(0, (int)($wsRow["total_cal"] ?? 0));
+                $wsKm = max(0.0, (float)($wsRow["total_km"] ?? 0.0));
+                $wsSec = max(0, (int)($wsRow["total_sec"] ?? 0));
+                $wsCnt = max(0, (int)($wsRow["cnt"] ?? 0));
+            }
+        }
+
+        $asSteps = 0; $asCal = 0; $asKm = 0.0; $asSec = 0; $asCnt = 0;
+        $asStmt = $conn->prepare(
+            "SELECT COALESCE(SUM(steps), 0) AS total_steps,
+                    COALESCE(SUM(calories_burned), 0) AS total_cal,
+                    COALESCE(SUM(distance_km), 0.0) AS total_km,
+                    COALESCE(SUM(duration_seconds), 0) AS total_sec,
+                    COUNT(id) AS cnt
+             FROM activity_sessions
+             WHERE user_id = ? AND DATE(start_time) = ?"
+        );
+        if ($asStmt) {
+            $asStmt->bind_param("is", $userId, $targetDate);
+            $asStmt->execute();
+            $asRow = $asStmt->get_result()->fetch_assoc();
+            $asStmt->close();
+            if ($asRow) {
+                $asSteps = max(0, (int)($asRow["total_steps"] ?? 0));
+                $asCal = max(0, (int)($asRow["total_cal"] ?? 0));
+                $asKm = max(0.0, (float)($asRow["total_km"] ?? 0.0));
+                $asSec = max(0, (int)($asRow["total_sec"] ?? 0));
+                $asCnt = max(0, (int)($asRow["cnt"] ?? 0));
+            }
+        }
+
+        $slSteps = 0; $slCal = 0; $slKm = 0.0; $slMins = 0;
+        $slStmt = $conn->prepare(
+            "SELECT COALESCE(MAX(step_count), 0) AS step_count,
+                    COALESCE(MAX(distance_km), 0.0) AS distance_km,
+                    COALESCE(MAX(calories_kcal), 0) AS calories_kcal,
+                    COALESCE(MAX(active_minutes), 0) AS active_minutes
+             FROM steps_logs
+             WHERE user_id = ? AND logged_date = ?"
+        );
+        if ($slStmt) {
+            $slStmt->bind_param("is", $userId, $targetDate);
+            $slStmt->execute();
+            $slRow = $slStmt->get_result()->fetch_assoc();
+            $slStmt->close();
+            if ($slRow) {
+                $slSteps = max(0, (int)($slRow["step_count"] ?? 0));
+                $slKm = max(0.0, (float)($slRow["distance_km"] ?? 0.0));
+                $slCal = max(0, (int)($slRow["calories_kcal"] ?? 0));
+                $slMins = max(0, (int)($slRow["active_minutes"] ?? 0));
+            }
+        }
+
+        $vrSteps = 0;
+        $vrStmt = $conn->prepare(
+            "SELECT COALESCE(MAX(value_numeric), 0) AS max_steps
+             FROM vitals_readings
+             WHERE user_id = ? AND reading_type = 'steps' AND DATE(recorded_at) = ?"
+        );
+        if ($vrStmt) {
+            $vrStmt->bind_param("is", $userId, $targetDate);
+            $vrStmt->execute();
+            $vrRow = $vrStmt->get_result()->fetch_assoc();
+            $vrStmt->close();
+            if ($vrRow) {
+                $vrSteps = max(0, (int)round((float)($vrRow["max_steps"] ?? 0)));
+            }
+        }
+
+        $currentSteps = max($wsSteps, $asSteps, $slSteps, $vrSteps);
+        $distanceKm = round(max($wsKm, $asKm, $slKm), 2);
+        $caloriesBurned = max($wsCal, $asCal, $slCal);
+        $sessionSeconds = max($wsSec, $asSec);
+        $activeMinutes = max(intdiv($sessionSeconds, 60), $slMins);
+        $sessionsCount = max($wsCnt, $asCnt);
+        $progressPercent = ($stepGoal > 0) ? min(100, (int)floor(($currentSteps / (float)$stepGoal) * 100)) : 0;
+
+        return [
+            "steps" => $currentSteps,
+            "goal" => $stepGoal,
+            "distance_km" => $distanceKm,
+            "calories_kcal" => $caloriesBurned,
+            "active_minutes" => $activeMinutes,
+            "sessions_count" => $sessionsCount,
+            "progress_percent" => $progressPercent,
+            "date" => $targetDate
         ];
     }
 }

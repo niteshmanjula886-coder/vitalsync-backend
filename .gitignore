@@ -1,0 +1,29 @@
+# Node / Web Frontend dependencies & build artifacts
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+.vite/
+**/.vite/
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# Environment overrides & logs
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# PHP / Composer dependencies
+vendor/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# OS & Editor temporary files
+.DS_Store
+Thumbs.db

@@ -8,6 +8,10 @@ $authPath = file_exists(__DIR__ . '/config/auth_middleware.php')
     ? __DIR__ . '/config/auth_middleware.php'
     : __DIR__ . '/../config/auth_middleware.php';
 require_once $authPath;
+$enginePath = file_exists(__DIR__ . '/nutrition/ifct_usda_engine.php')
+    ? __DIR__ . '/nutrition/ifct_usda_engine.php'
+    : __DIR__ . '/../nutrition/ifct_usda_engine.php';
+require_once $enginePath;
 
 $conn->query("
     CREATE TABLE IF NOT EXISTS gym_nutrition_logs (
@@ -567,61 +571,7 @@ function parseAndScaleItem($rawToken) {
  * and sums them together into a final combined total.
  */
 function processMultiItemNutrition($foodDescription) {
-    $tokens = splitFoodItems($foodDescription);
-    $totalCalories = 0;
-    $totalProtein = 0.0;
-    $totalCarbs = 0.0;
-    $totalFats = 0.0;
-    $feedbacks = [];
-    $allMatched = true;
-    $unmatchedTokens = [];
-
-    foreach ($tokens as $token) {
-        $item = parseAndScaleItem($token);
-        if ($item["matched"]) {
-            $totalCalories += $item["calories"];
-            $totalProtein += $item["protein_g"];
-            $totalCarbs += $item["carbs_g"];
-            $totalFats += $item["fats_g"];
-            if (!empty($item["ai_feedback"])) {
-                $feedbacks[] = $item["ai_feedback"];
-            }
-        } else {
-            $allMatched = false;
-            $unmatchedTokens[] = $token;
-            // Apply proportional gram scaling baseline for unlisted foods with gram weights
-            if ($item["parsedGrams"] !== null && $item["parsedGrams"] > 0) {
-                $scale = $item["parsedGrams"] / 100.0;
-                $cal = (int)round(120.0 * $scale);
-                $p = round(5.0 * $scale, 1);
-                $c = round(18.0 * $scale, 1);
-                $f = round(3.0 * $scale, 1);
-                $totalCalories += $cal;
-                $totalProtein += $p;
-                $totalCarbs += $c;
-                $totalFats += $f;
-            }
-        }
-    }
-
-    $feedback = "";
-    if (!empty($feedbacks)) {
-        $feedback = end($feedbacks);
-        if (count($tokens) > 1) {
-            $feedback = "Meal logged: " . (int)$totalCalories . " kcal, " . round($totalProtein, 1) . "g protein, " . round($totalCarbs, 1) . "g carbs, " . round($totalFats, 1) . "g fats. " . $feedback;
-        }
-    }
-
-    return [
-        "all_matched" => $allMatched,
-        "tokens" => $tokens,
-        "unmatched_tokens" => $unmatchedTokens,
-        "calories" => (int)round($totalCalories),
-        "protein_g" => round($totalProtein, 1),
-        "carbs_g" => round($totalCarbs, 1),
-        "fats_g" => round($totalFats, 1),
-        "ai_feedback" => $feedback
-    ];
+    return processMultiItemNutritionIfctUsda((string)$foodDescription);
 }
 
 $calories = 0;
@@ -629,6 +579,7 @@ $protein = 0.0;
 $carbs = 0.0;
 $fats = 0.0;
 $aiFeedback = "";
+$sourceLabel = "IFCT";
 
 if ($saveManually && $manualCalories > 0) {
     // User explicitly entered or edited all values
@@ -636,9 +587,10 @@ if ($saveManually && $manualCalories > 0) {
     $protein = $manualProtein;
     $carbs = $manualCarbs;
     $fats = $manualFats;
+    $sourceLabel = "CUSTOM";
     $aiFeedback = "Manually logged entry. Great job staying accountable with your fitness nutrition!";
 } else {
-    // Run deterministic tokenizing and gram-based scaling engine
+    // Run deterministic IFCT-first -> USDA fallback tokenizing and scaling engine
     $parsedMulti = processMultiItemNutrition($foodDesc);
 
     $calories = $parsedMulti["calories"];
@@ -646,6 +598,7 @@ if ($saveManually && $manualCalories > 0) {
     $carbs = $parsedMulti["carbs_g"];
     $fats = $parsedMulti["fats_g"];
     $aiFeedback = $parsedMulti["ai_feedback"];
+    $sourceLabel = $parsedMulti["source"] ?? "IFCT";
 
     if ($parsedMulti["all_matched"]) {
         // All items matched -> exact USDA scaled macros guaranteed
@@ -822,6 +775,7 @@ respondJson(200, [
         "protein_g" => $protein,
         "carbs_g" => $carbs,
         "fats_g" => $fats,
+        "source" => $sourceLabel,
         "ai_feedback" => $aiFeedback,
         "created_at" => date("Y-m-d H:i:s")
     ]

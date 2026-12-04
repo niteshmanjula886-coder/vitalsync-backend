@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . "/../config/auth_middleware.php";
+require_once __DIR__ . "/ifct_usda_engine.php";
 
 $userId = resolveUserIdOrDie($conn, true);
 $method = $_SERVER["REQUEST_METHOD"];
@@ -8,18 +9,14 @@ $method = $_SERVER["REQUEST_METHOD"];
 if ($method === "GET") {
     $q = trim($_GET["q"] ?? $_GET["search"] ?? "");
     $category = strtoupper(trim($_GET["category"] ?? ""));
+    $parsedQuery = extractQuantityUnitFoodIfctUsda($q);
+    $normQuery = $parsedQuery["food_norm"];
 
     $sql = "SELECT id, code, name, category, serving_size_amount, serving_unit, calories, protein_grams, carbs_grams, fat_grams, is_custom 
             FROM food_items 
             WHERE (user_id IS NULL OR user_id = ?)";
     $types = "i";
     $params = [$userId];
-
-    if ($q !== "") {
-        $sql .= " AND name LIKE ?";
-        $types .= "s";
-        $params[] = "%$q%";
-    }
 
     if ($category !== "" && in_array($category, ["VEG", "NON_VEG", "EGG", "VEGAN"])) {
         $sql .= " AND category = ?";
@@ -34,29 +31,99 @@ if ($method === "GET") {
     $stmt->execute();
     $result = $stmt->get_result();
 
-    $foods = [];
+    $catalogByNormName = [];
+    foreach (getIfctUsdaCatalogPhp() as $entry) {
+        $catalogByNormName[normalizeNutritionTextPhp($entry["name"])] = $entry;
+    }
+
+    $mergedByNorm = [];
     while ($r = $result->fetch_assoc()) {
-        $foods[] = [
+        $name = (string)$r["name"];
+        $normName = normalizeNutritionTextPhp($name);
+        $isCustom = (bool)$r["is_custom"];
+        $matchedCat = $catalogByNormName[$normName] ?? null;
+        $source = $isCustom ? "CUSTOM" : ($matchedCat["source"] ?? "IFCT");
+        $aliases = $matchedCat["aliases"] ?? [];
+
+        $mergedByNorm[$normName] = [
             "id" => (string)($r["code"] ?: $r["id"]),
             "db_id" => (int)$r["id"],
-            "name" => $r["name"],
+            "name" => $name,
             "category" => $r["category"],
-            "servingSizeAmount" => (float)$r["serving_size_amount"],
-            "serving_size_amount" => (float)$r["serving_size_amount"],
+            "servingSizeAmount" => max(1.0, (float)$r["serving_size_amount"]),
+            "serving_size_amount" => max(1.0, (float)$r["serving_size_amount"]),
             "servingUnit" => $r["serving_unit"],
             "serving_unit" => $r["serving_unit"],
-            "calories" => (int)$r["calories"],
-            "proteinGrams" => (float)$r["protein_grams"],
-            "protein_grams" => (float)$r["protein_grams"],
-            "carbsGrams" => (float)$r["carbs_grams"],
-            "carbs_grams" => (float)$r["carbs_grams"],
-            "fatGrams" => (float)$r["fat_grams"],
-            "fat_grams" => (float)$r["fat_grams"],
-            "isCustom" => (bool)$r["is_custom"]
+            "calories" => max(0, (int)$r["calories"]),
+            "proteinGrams" => max(0.0, (float)$r["protein_grams"]),
+            "protein_grams" => max(0.0, (float)$r["protein_grams"]),
+            "carbsGrams" => max(0.0, (float)$r["carbs_grams"]),
+            "carbs_grams" => max(0.0, (float)$r["carbs_grams"]),
+            "fatGrams" => max(0.0, (float)$r["fat_grams"]),
+            "fat_grams" => max(0.0, (float)$r["fat_grams"]),
+            "isCustom" => $isCustom,
+            "source" => $source,
+            "_aliases" => $aliases
         ];
     }
     $stmt->close();
     $conn->close();
+
+    // Merge built-in IFCT + USDA items not yet stored in food_items
+    foreach (getIfctUsdaCatalogPhp() as $entry) {
+        if ($category !== "" && in_array($category, ["VEG", "NON_VEG", "EGG", "VEGAN"]) && $entry["category"] !== $category) {
+            continue;
+        }
+        $normName = normalizeNutritionTextPhp($entry["name"]);
+        if (!isset($mergedByNorm[$normName])) {
+            $scale = max(1.0, (float)$entry["default_g"]) / 100.0;
+            $mergedByNorm[$normName] = [
+                "id" => $entry["id"],
+                "db_id" => 0,
+                "name" => $entry["name"],
+                "category" => $entry["category"],
+                "servingSizeAmount" => (float)$entry["default_g"],
+                "serving_size_amount" => (float)$entry["default_g"],
+                "servingUnit" => $entry["serving_label"],
+                "serving_unit" => $entry["serving_label"],
+                "calories" => (int)round((float)$entry["cal_100"] * $scale),
+                "proteinGrams" => round((float)$entry["p_100"] * $scale, 1),
+                "protein_grams" => round((float)$entry["p_100"] * $scale, 1),
+                "carbsGrams" => round((float)$entry["c_100"] * $scale, 1),
+                "carbs_grams" => round((float)$entry["c_100"] * $scale, 1),
+                "fatGrams" => round((float)$entry["f_100"] * $scale, 1),
+                "fat_grams" => round((float)$entry["f_100"] * $scale, 1),
+                "isCustom" => false,
+                "source" => $entry["source"],
+                "_aliases" => $entry["aliases"]
+            ];
+        }
+    }
+
+    $ranked = [];
+    foreach ($mergedByNorm as $item) {
+        $score = ($normQuery === "")
+            ? ($item["isCustom"] ? 100 : ($item["source"] === "IFCT" ? 80 : 60))
+            : scoreCatalogMatchPhp($normQuery, $item["name"], $item["_aliases"], $item["source"], (bool)$item["isCustom"]);
+        if ($normQuery !== "" && $score <= 0) {
+            continue;
+        }
+        $item["_score"] = $score;
+        unset($item["_aliases"]);
+        $ranked[] = $item;
+    }
+
+    usort($ranked, function ($a, $b) {
+        if ($a["_score"] !== $b["_score"]) {
+            return $b["_score"] <=> $a["_score"];
+        }
+        return strlen($a["name"]) <=> strlen($b["name"]);
+    });
+
+    $foods = array_map(function ($item) {
+        unset($item["_score"]);
+        return $item;
+    }, $ranked);
 
     respondJson(200, [
         "success" => true,
