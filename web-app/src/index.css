@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Surface & Canvas (Matches Android Color.kt Light Theme) */
+  --vs-bg: #f7fbf8;
+  --vs-surface: #ffffff;
+  --vs-surface-alt: #f0f7f4;
+  --vs-surface-hover: #e7f2ed;
+  --vs-border: #e5ede8;
+  --vs-border-strong: #cfddd5;
+
+  /* Typography */
+  --vs-text: #13202c;
+  --vs-text-secondary: #475569;
+  --vs-text-muted: #6e7b85;
+
+  /* Brand Emerald */
+  --vs-primary: #026c54;
+  --vs-primary-hover: #015340;
+  --vs-mint: #cfefe3;
+  --vs-mint-soft: #e9f9f2;
+
+  /* Wellness & Sleep Plum Accent */
+  --vs-wellness-bg: #2e1065;
+  --vs-wellness-surface: #ece0fd;
+  --vs-wellness-accent: #5b21b6;
+
+  /* Clinical Status & Sleep Stage Matrix */
+  --vs-optimal: #15803d;
+  --vs-optimal-bg: #ecfdf3;
+  --vs-warning: #b45309;
+  --vs-warning-bg: #fffbeb;
+  --vs-critical: #c62828;
+  --vs-critical-bg: #fef2f2;
+  --vs-danger: #c62828;
+  --vs-danger-bg: #fef2f2;
+  --vs-stage-deep: #3f51b5;
+  --vs-stage-light: #03a9f4;
+  --vs-stage-rem: #7e57c2;
+  --vs-stage-awake: #ff7043;
+
+  --vs-shadow-card: 0 1px 2px rgba(19, 32, 44, 0.04), 0 6px 18px rgba(19, 32, 44, 0.03);
+  --vs-shadow-elevated: 0 12px 32px rgba(19, 32, 44, 0.12);
+}
+
+.dark {
+  /* Carbon Dark Theme (Matches Android Color.kt CarbonDark*) */
+  --vs-bg: #0c0e10;
+  --vs-surface: #16191d;
+  --vs-surface-alt: #20242a;
+  --vs-surface-hover: #282d35;
+  --vs-border: #2a2f36;
+  --vs-border-strong: #3c434d;
+
+  --vs-text: #f3f5f7;
+  --vs-text-secondary: #c5ccd4;
+  --vs-text-muted: #8c96a3;
+
+  --vs-primary: #10a37f;
+  --vs-primary-hover: #0d8a6b;
+  --vs-mint: #122c25;
+  --vs-mint-soft: #17382f;
+
+  --vs-wellness-bg: #1e1b2e;
+  --vs-wellness-surface: #2a2640;
+  --vs-wellness-accent: #c084fc;
+
+  --vs-optimal: #34d399;
+  --vs-optimal-bg: rgba(16, 163, 127, 0.16);
+  --vs-warning: #fbbf24;
+  --vs-warning-bg: rgba(251, 191, 36, 0.14);
+  --vs-critical: #f87171;
+  --vs-critical-bg: rgba(239, 68, 68, 0.16);
+  --vs-danger: #f87171;
+  --vs-danger-bg: rgba(239, 68, 68, 0.16);
+
+  --vs-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35), 0 8px 20px rgba(0, 0, 0, 0.25);
+  --vs-shadow-elevated: 0 16px 36px rgba(0, 0, 0, 0.55);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+  background-color: var(--vs-bg);
+  color: var(--vs-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Refined scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vs-border-strong);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vs-text-muted);
+}
+
+/* Recharts dark-mode tooltip text safeguard */
+.recharts-default-tooltip {
+  background-color: var(--vs-surface) !important;
+  border-color: var(--vs-border) !important;
+  color: var(--vs-text) !important;
+}
+
+@keyframes vs-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes vs-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vs-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-vs-fade {
+  animation: vs-fade-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-vs-dialog {
+  animation: vs-scale-in 210ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-vs-toast {
+  animation: vs-slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .animate-vs-fade,
+  .animate-vs-dialog,
+  .animate-vs-toast {
+    animation: none !important;
+  }
+}

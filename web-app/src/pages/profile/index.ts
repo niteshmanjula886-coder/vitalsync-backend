@@ -1,0 +1,10 @@
+export { PersonalInfoPage } from './PersonalInfoPage';
+export { HealthGoalsPage } from './HealthGoalsPage';
+export { RemindersPage } from './RemindersPage';
+export { NotificationsCenterPage } from './NotificationsCenterPage';
+export { PrivacySecurityPage } from './PrivacySecurityPage';
+export { AppSettingsPage } from './AppSettingsPage';
+export { HealthPermissionsPage } from './HealthPermissionsPage';
+export { DataManagementPage } from './DataManagementPage';
+export { HelpSupportPage } from './HelpSupportPage';
+export { AboutVitalSyncPage } from './AboutVitalSyncPage';
