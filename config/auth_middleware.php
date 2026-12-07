@@ -344,10 +344,14 @@ if (!function_exists('resolveDailyStepsSnapshot')) {
         }
 
         $currentSteps = max($wsSteps, $asSteps, $slSteps, $vrSteps);
-        $distanceKm = round(max($wsKm, $asKm, $slKm), 2);
-        $caloriesBurned = max($wsCal, $asCal, $slCal);
+        $fallbackDistanceKm = ($currentSteps > 0) ? ($currentSteps * 0.00076) : 0.0;
+        $fallbackCalories = ($currentSteps > 0) ? (int)floor($currentSteps * 0.04) : 0;
+        $fallbackActiveMinutes = ($currentSteps > 0) ? intdiv($currentSteps, 100) : 0;
+
+        $distanceKm = round(max($wsKm, $asKm, $slKm, $fallbackDistanceKm), 2);
+        $caloriesBurned = max($wsCal, $asCal, $slCal, $fallbackCalories);
         $sessionSeconds = max($wsSec, $asSec);
-        $activeMinutes = max(intdiv($sessionSeconds, 60), $slMins);
+        $activeMinutes = max(intdiv($sessionSeconds, 60), $slMins, $fallbackActiveMinutes);
         $sessionsCount = max($wsCnt, $asCnt);
         $progressPercent = ($stepGoal > 0) ? min(100, (int)floor(($currentSteps / (float)$stepGoal) * 100)) : 0;
 

@@ -1,4 +1,5 @@
 import { api } from './api';
+import { getTodayDateString } from '../utils/env';
 import type {
   ActivityHistoryItem,
   ActivitySession,
@@ -8,8 +9,10 @@ import type {
 import type { BaseApiResponse } from '../types/common';
 
 export const activityService = {
-  getSummary: (email: string) =>
-    api.get<ActivitySummaryResponse>('/activity/summary.php', { params: { email } }),
+  getSummary: (email: string, date = getTodayDateString()) =>
+    api.get<ActivitySummaryResponse>('/activity/summary.php', {
+      params: { email, date, _t: Date.now() },
+    }),
 
   getStepGoal: (email: string) =>
     api.get<StepGoalResponse>('/activity/step_goal.php', { params: { email } }),
@@ -28,7 +31,12 @@ export const activityService = {
     distance_km: number;
     calories_kcal: number;
     active_minutes: number;
-  }) => api.post<BaseApiResponse>('/steps/sync_daily_steps.php', payload),
+    logged_date?: string;
+  }) =>
+    api.post<BaseApiResponse>('/steps/sync_daily_steps.php', {
+      ...payload,
+      logged_date: payload.logged_date || getTodayDateString(),
+    }),
 
   getSessions: (email: string, activity_type?: string, limit = 30) =>
     api.get<{ success: boolean; count: number; sessions: ActivitySession[] }>('/activity/tracking.php', {

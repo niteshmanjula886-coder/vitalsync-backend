@@ -1,4 +1,5 @@
 import { api } from './api';
+import { getTodayDateString } from '../utils/env';
 import type { VitalsSummaryPreview } from '../types/auth';
 import type { BaseApiResponse, UserIdentity } from '../types/common';
 import type {
@@ -8,7 +9,10 @@ import type {
 } from '../types/vitals';
 
 export const vitalsService = {
-  getSummary: (id: UserIdentity) => api.get<VitalsSummaryPreview>('/vitals/summary.php', { params: id }),
+  getSummary: (id: UserIdentity, date = getTodayDateString()) =>
+    api.get<VitalsSummaryPreview>('/vitals/summary.php', {
+      params: { ...id, date, _t: Date.now() },
+    }),
 
   getHeartRate: (id: UserIdentity) =>
     api.get<{

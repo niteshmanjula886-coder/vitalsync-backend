@@ -62,7 +62,13 @@ export interface VitalsSummaryPreview {
     heart_rate: { bpm: number; status: string; has_data: boolean };
     spo2: { percentage: number; status: string; has_data: boolean };
     blood_pressure: { text: string; status: string; has_data: boolean };
-    steps: { current: number; goal: number; progress_percent: number };
+    steps: {
+      current: number;
+      goal: number;
+      distance_km?: number;
+      calories_kcal?: number;
+      progress_percent: number;
+    };
     hydration: { consumed_ml: number; target_ml: number; progress_percent: number };
     sleep: { duration_formatted: string; sleep_score: number; quality: string };
   };

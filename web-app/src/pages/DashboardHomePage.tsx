@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -108,6 +108,7 @@ export function DashboardHomePage() {
 
   const [vitalsSummary, setVitalsSummary] = useState<VitalsSummaryPreview | null>(null);
   const [activitySummary, setActivitySummary] = useState<{
+    steps?: { current: number; goal: number; progress_percent: number };
     distance_km: number;
     calories_burned_kcal: { current: number; goal: number };
     active_minutes: { current: number; goal: number };
@@ -138,8 +139,8 @@ export function DashboardHomePage() {
     const today = getTodayDateString();
 
     const results = await Promise.allSettled([
-      vitalsService.getSummary(id),
-      activityService.getSummary(user.email),
+      vitalsService.getSummary(id, today),
+      activityService.getSummary(user.email, today),
       appSettings?.ai_insights !== false && user.id
         ? aiService.getDailyInsight(user.id, forceRefreshInsight)
         : Promise.resolve(null),
@@ -180,8 +181,27 @@ export function DashboardHomePage() {
     setLoading(false);
   }, [user?.id, user?.email, appSettings?.ai_insights]);
 
+  const lastFetchRef = useRef<number>(0);
+
   useEffect(() => {
+    lastFetchRef.current = Date.now();
     void loadDashboard();
+  }, [loadDashboard]);
+
+  // Cleanly resync step & vitals telemetry when returning to the browser tab
+  useEffect(() => {
+    const refreshIfStale = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastFetchRef.current < 10000) return;
+      lastFetchRef.current = Date.now();
+      void loadDashboard(false);
+    };
+    window.addEventListener('focus', refreshIfStale);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => {
+      window.removeEventListener('focus', refreshIfStale);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+    };
   }, [loadDashboard]);
 
   const handleQuickWater = async () => {
@@ -214,6 +234,29 @@ export function DashboardHomePage() {
   };
 
   const s = vitalsSummary?.summary;
+  const effectiveSteps = Math.max(s?.steps?.current ?? 0, activitySummary?.steps?.current ?? 0);
+  const effectiveStepGoal =
+    (s?.steps?.goal && s.steps.goal > 0 ? s.steps.goal : 0) ||
+    (activitySummary?.steps?.goal && activitySummary.steps.goal > 0 ? activitySummary.steps.goal : 0) ||
+    healthGoals?.target_steps ||
+    8000;
+  const effectiveStepProgress =
+    effectiveStepGoal > 0 ? Math.min(100, Math.floor((effectiveSteps / effectiveStepGoal) * 100)) : 0;
+  const effectiveDistanceKm = Math.max(
+    activitySummary?.distance_km ?? 0,
+    s?.steps?.distance_km ?? 0,
+    effectiveSteps > 0 ? Number((effectiveSteps * 0.00076).toFixed(2)) : 0
+  );
+  const effectiveCaloriesBurned = Math.max(
+    activitySummary?.calories_burned_kcal?.current ?? 0,
+    s?.steps?.calories_kcal ?? 0,
+    effectiveSteps > 0 ? Math.floor(effectiveSteps * 0.04) : 0
+  );
+  const effectiveActiveMinutes = Math.max(
+    activitySummary?.active_minutes?.current ?? 0,
+    effectiveSteps > 0 ? Math.floor(effectiveSteps / 100) : 0
+  );
+
   const overviewSynced = isOverviewSyncedWithVitals(dailyInsight?.summary, s);
   const resolvedOverviewText =
     dailyInsight?.summary && overviewSynced
@@ -468,10 +511,10 @@ export function DashboardHomePage() {
 
               <StatCard
                 label="Daily Steps"
-                value={(s?.steps?.current ?? 0).toLocaleString()}
-                subtext={`Goal: ${(s?.steps?.goal ?? healthGoals?.target_steps ?? 8000).toLocaleString()} steps`}
-                badge={`${s?.steps?.progress_percent ?? 0}% goal`}
-                badgeTone={(s?.steps?.progress_percent ?? 0) >= 80 ? 'optimal' : 'info'}
+                value={effectiveSteps.toLocaleString()}
+                subtext={`Goal: ${effectiveStepGoal.toLocaleString()} steps`}
+                badge={`${effectiveStepProgress}% goal`}
+                badgeTone={effectiveStepProgress >= 80 ? 'optimal' : 'info'}
                 icon={<Footprints className="w-5 h-5" />}
                 onClick={() => navigate('/vitals/steps')}
               />
@@ -490,15 +533,15 @@ export function DashboardHomePage() {
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="p-2.5 rounded-xl bg-[var(--vs-surface-alt)]">
               <p className="text-[11px] text-[var(--vs-text-muted)]">Distance</p>
-              <p className="font-bold text-sm tabular-nums mt-0.5">{(activitySummary?.distance_km ?? 0).toFixed(2)} km</p>
+              <p className="font-bold text-sm tabular-nums mt-0.5">{effectiveDistanceKm.toFixed(2)} km</p>
             </div>
             <div className="p-2.5 rounded-xl bg-[var(--vs-surface-alt)]">
               <p className="text-[11px] text-[var(--vs-text-muted)]">Calories</p>
-              <p className="font-bold text-sm tabular-nums mt-0.5">{activitySummary?.calories_burned_kcal?.current ?? 0}</p>
+              <p className="font-bold text-sm tabular-nums mt-0.5">{effectiveCaloriesBurned}</p>
             </div>
             <div className="p-2.5 rounded-xl bg-[var(--vs-surface-alt)]">
               <p className="text-[11px] text-[var(--vs-text-muted)]">Minutes</p>
-              <p className="font-bold text-sm tabular-nums mt-0.5">{activitySummary?.active_minutes?.current ?? 0}m</p>
+              <p className="font-bold text-sm tabular-nums mt-0.5">{effectiveActiveMinutes}m</p>
             </div>
           </div>
           <p className="text-xs font-semibold text-[var(--vs-primary)]">Open Outdoor GPS Tracker →</p>

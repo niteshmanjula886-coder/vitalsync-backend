@@ -1,6 +1,7 @@
 <?php
 
 date_default_timezone_set("Asia/Kolkata");
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
 require_once __DIR__ . "/../config/auth_middleware.php";
 
 $userId = resolveUserIdOrDie($conn, true);
@@ -21,7 +22,9 @@ $hasValidBmi = ($height > 0 && $weight > 0);
 $bmi = $hasValidBmi ? round($weight / (($height / 100) * ($height / 100)), 1) : 0.0;
 $bmiCategory = $hasValidBmi ? (($bmi < 18.5) ? "Underweight" : (($bmi <= 24.9) ? "Healthy Range" : (($bmi <= 29.9) ? "Overweight" : "Obese"))) : "Not set";
 
-$today = date("Y-m-d");
+$today = (!empty($_GET["date"]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)$_GET["date"])))
+    ? trim((string)$_GET["date"])
+    : date("Y-m-d");
 
 // 1. Today's Latest Heart Rate (vitals_logs first, fallback to vitals_readings — TODAY only)
 $hrRow = null;
@@ -315,7 +318,7 @@ $glasses = round($consumedMl / 250, 1);
 $hydProgress = ($targetMl > 0) ? min(100, (int)(($consumedMl / $targetMl) * 100)) : 0;
 
 // 6. Last Night's Sleep
-$yesterday = date("Y-m-d", strtotime("-1 day"));
+$yesterday = date("Y-m-d", strtotime($today . " -1 day"));
 $sleepRow = null;
 
 // Query sleep_logs table first

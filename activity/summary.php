@@ -1,9 +1,12 @@
 <?php
 
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
 require_once __DIR__ . "/../config/auth_middleware.php";
 
 $userId = resolveUserIdOrDie($conn, true);
-$today = date("Y-m-d");
+$today = (!empty($_GET["date"]) && preg_match('/^\d{4}-\d{2}-\d{2}$/', trim((string)$_GET["date"])))
+    ? trim((string)$_GET["date"])
+    : date("Y-m-d");
 
 // Get goals safely across activity_goals and user_health_goals
 $goalRow = null;
