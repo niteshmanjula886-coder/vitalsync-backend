@@ -43,7 +43,6 @@ export function AiChatPage() {
   const [sessions, setSessions] = useState<AiChatSessionDto[]>([]);
   const [threadSearch, setThreadSearch] = useState('');
   const [activeSessionId, setActiveSessionId] = useState<number | null>(null);
-  const [sessionTitle, setSessionTitle] = useState('VitalSync AI Assistant');
   const [messages, setMessages] = useState<AiChatMessageDto[]>([]);
 
   const [loadingSessions, setLoadingSessions] = useState(true);
@@ -74,7 +73,6 @@ export function AiChatPage() {
         if (res.data.success) {
           setMessages(res.data.messages ?? []);
           if (res.data.session_id) setActiveSessionId(res.data.session_id);
-          if (res.data.session_title) setSessionTitle(res.data.session_title);
         }
       } catch (err) {
         setErrorBanner(extractApiError(err, 'Failed to load chat messages.'));
@@ -98,7 +96,6 @@ export function AiChatPage() {
           if (selectFirst && list.length > 0) {
             const firstId = list[0].id;
             setActiveSessionId(firstId);
-            setSessionTitle(list[0].title || 'Health Consultation');
             await loadMessages(firstId);
           } else if (selectFirst) {
             await loadMessages(null);
@@ -133,7 +130,6 @@ export function AiChatPage() {
 
   const handleSelectSession = async (sess: AiChatSessionDto) => {
     setActiveSessionId(sess.id);
-    setSessionTitle(sess.title || 'Health Consultation');
     setLastFailedPrompt(null);
     setErrorBanner(null);
     await loadMessages(sess.id);
@@ -146,7 +142,6 @@ export function AiChatPage() {
       if (res.data.success && res.data.session_id) {
         showToast({ title: 'Started new conversation thread', tone: 'success' });
         setActiveSessionId(res.data.session_id);
-        setSessionTitle('New Health Chat');
         setMessages([]);
         setLastFailedPrompt(null);
         await loadSessions(false);
@@ -169,11 +164,17 @@ export function AiChatPage() {
     if (!prompt || !user?.id || sending) return;
 
     const cleanHistory = messages
-      .filter((m) => !m.isError)
+      .filter((m) => {
+        if (m.isError) return false;
+        const trimmed = (m.text || '').trim();
+        if (!trimmed) return false;
+        if (trimmed.toLowerCase() === "sorry i can't assist with you") return false;
+        return true;
+      })
       .slice(-10)
       .map((m) => ({
         role: m.sender === 'USER' ? ('user' as const) : ('assistant' as const),
-        content: m.text,
+        content: m.text.trim(),
       }));
 
     if (!isRetry) {
@@ -222,7 +223,6 @@ export function AiChatPage() {
       const res = await aiService.sendMessage(payload);
       if (res.data.success) {
         if (res.data.session_id) setActiveSessionId(res.data.session_id);
-        if (res.data.session_title) setSessionTitle(res.data.session_title);
 
         if (res.data.ai_response) {
           setMessages((prev) => {
@@ -416,11 +416,11 @@ export function AiChatPage() {
 
         {/* Conversation Panel */}
         <Card className="lg:col-span-3 flex flex-col h-[580px]">
-          <div className="flex items-center justify-between pb-3 border-b border-[var(--vs-border)]">
-            <div className="flex items-center gap-2">
-              <Bot className="w-5 h-5 text-[var(--vs-primary)]" />
-              <div>
-                <h3 className="font-bold text-sm">{sessionTitle}</h3>
+          <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--vs-border)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bot className="w-5 h-5 text-[var(--vs-primary)] shrink-0" />
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm">VitalSync AI</h3>
                 <p className="text-[11px] text-[var(--vs-text-muted)]">
                   Telemetry-grounded SLM • Hybrid FULLTEXT/REGEXP RAG over clinical KB
                 </p>

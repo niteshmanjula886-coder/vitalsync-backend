@@ -35,6 +35,39 @@ define("OLLAMA_MODEL", "qwen2.5:1.5b");
 define("OLLAMA_TIMEOUT_SECONDS", 300);
 
 /**
+ * Normalizes garbled degree symbols, stiff boilerplate openers, and overly clinical terms
+ * across both stored KB/chat text and live SLM responses.
+ */
+function sanitizeAiResponseText(string $text): string {
+    if ($text === "") {
+        return "";
+    }
+
+    // Fix CP437 mojibake (┬░), Latin-1 double-encoded degree (Â°), and U+FFFD before C/F
+    $clean = str_replace(["\xE2\x94\xAC\xE2\x96\x91", "\xC3\x82\xC2\xB0"], "\xC2\xB0", $text);
+    $clean = preg_replace('/\xEF\xBF\xBD(?=\s*[CF]\b)/u', "\xC2\xB0", $clean) ?? $clean;
+
+    // Replace overly clinical terms with plain, readable wording
+    $clean = preg_replace_callback('/\bdyspnea\b/i', function ($m) {
+        return ctype_upper($m[0][0]) ? "Shortness of breath" : "shortness of breath";
+    }, $clean) ?? $clean;
+
+    // Strip stiff KB boilerplate opener if present in stored/cached responses
+    $clean = preg_replace('/^Here is verified reference information regarding \*\*(.+?)\*\*:\s*/i', "**$1**\n\n", $clean) ?? $clean;
+
+    // Soften ill-suited exercise advice when legacy fever/illness KB messages are rendered
+    if (preg_match('/\b(fever|chills|infection|flu|103\s*\xC2\xB0?F|39\.4\s*\xC2\xB0?C)\b/i', $clean)) {
+        $clean = str_replace(
+            "and daily movement to support optimal physiological recovery!",
+            "and prioritize rest to support safe recovery.",
+            $clean
+        );
+    }
+
+    return $clean;
+}
+
+/**
  * Returns list of adaptable Ollama host candidates
  */
 function getOllamaCandidateUrls(): array {
@@ -126,7 +159,7 @@ function callAiChat(array $messages, $systemPrompt = "") {
             "repeat_penalty" => 1.1,
             "num_predict" => 512
         ]
-    ]);
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
     $rawResponse = false;
     $httpCode = 0;
@@ -255,7 +288,7 @@ function streamAiChat(array $messages, $systemPrompt, callable $chunkCallback) {
             "repeat_penalty" => 1.1,
             "num_predict" => 512
         ]
-    ]);
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
     if (!function_exists("curl_init")) {
         return false;
@@ -304,6 +337,136 @@ function streamAiChat(array $messages, $systemPrompt, callable $chunkCallback) {
 /**
  * Checks whether the user query relates to health, fitness, nutrition, medicine, or wellness.
  */
+/**
+ * Identifies fallback/error placeholder messages that must not pollute multi-turn memory.
+ */
+function isFallbackOrErrorMessage(string $content): bool {
+    $low = strtolower(trim($content));
+    if ($low === "") {
+        return true;
+    }
+    return $low === "sorry i can't assist with you"
+        || $low === "generation stopped."
+        || strpos($low, "unable to reach vitalsync ai") === 0;
+}
+
+/**
+ * Extracts the most recent health/fitness/nutrition/vitals topic from prior conversation turns.
+ */
+function extractRecentConversationTopic(array $historyMessages): array {
+    $topicCatalog = [
+        "fever" => [
+            "pattern" => '/\b(fever|fevers|temperature|chills|flu|viral|infection|103\s*°?f|39\.4\s*°?c|body temperature elevation|cold|cough|sore throat)\b/i',
+            "search_hint" => "fever temperature infection dehydration recovery"
+        ],
+        "dehydration" => [
+            "pattern" => '/\b(dehydrat|electrolyte|electrolytes|ors|coconut water|fluid loss|thirst)\b/i',
+            "search_hint" => "dehydration hydration electrolytes ors fluids"
+        ],
+        "blood_pressure" => [
+            "pattern" => '/\b(blood pressure|hypertension|hypotension|systolic|diastolic|mmhg|bp)\b/i',
+            "search_hint" => "blood pressure hypertension systolic diastolic"
+        ],
+        "heart_rate" => [
+            "pattern" => '/\b(heart rate|resting heart|bpm|pulse|tachycardia|bradycardia|palpitations)\b/i',
+            "search_hint" => "resting heart rate bpm pulse tachycardia"
+        ],
+        "spo2" => [
+            "pattern" => '/\b(spo2|blood oxygen|oxygen saturation|oxygen level)\b/i',
+            "search_hint" => "spo2 oxygen saturation respiratory"
+        ],
+        "sleep" => [
+            "pattern" => '/\b(sleep|insomnia|rem|deep sleep|circadian|melatonin|bedtime|sleep quality)\b/i',
+            "search_hint" => "sleep architecture circadian insomnia sleep hygiene"
+        ],
+        "stress_hrv" => [
+            "pattern" => '/\b(stress|cortisol|hrv|heart rate variability|burnout|anxiety)\b/i',
+            "search_hint" => "stress cortisol hrv breathing recovery"
+        ],
+        "headache" => [
+            "pattern" => '/\b(headache|headaches|migraine|migraines)\b/i',
+            "search_hint" => "headache hydration sleep rest stress"
+        ],
+        "hydration" => [
+            "pattern" => '/\b(hydration|water intake|drink water|daily fluid|water goal)\b/i',
+            "search_hint" => "hydration water intake electrolytes"
+        ],
+        "muscle_workout" => [
+            "pattern" => '/\b(hypertrophy|muscle|workout|exercise|soreness|cramp|cramps|strength training|gym)\b/i',
+            "search_hint" => "hypertrophy muscle workout recovery soreness"
+        ],
+        "steps_activity" => [
+            "pattern" => '/\b(steps|walking|walk|cardio|running|cycling|daily activity|step deficit)\b/i',
+            "search_hint" => "steps walking activity cardio"
+        ],
+        "bmi_weight" => [
+            "pattern" => '/\b(bmi|body mass|overweight|weight loss|fat loss|bodyweight)\b/i',
+            "search_hint" => "bmi weight calorie deficit protein"
+        ],
+        "nutrition_diet" => [
+            "pattern" => '/\b(protein|diet|meal plan|nutrition|macros|calories|vitamins|omega|magnesium|zinc)\b/i',
+            "search_hint" => "protein nutrition micronutrients diet recovery"
+        ]
+    ];
+
+    for ($i = count($historyMessages) - 1; $i >= 0; $i--) {
+        $msg = $historyMessages[$i];
+        $content = trim((string)($msg["content"] ?? ""));
+        if (isFallbackOrErrorMessage($content)) {
+            continue;
+        }
+        foreach ($topicCatalog as $topicKey => $meta) {
+            if (preg_match($meta["pattern"], $content)) {
+                return [
+                    "topic_key" => $topicKey,
+                    "search_hint" => $meta["search_hint"],
+                    "source_text" => $content
+                ];
+            }
+        }
+    }
+
+    return ["topic_key" => null, "search_hint" => "", "source_text" => ""];
+}
+
+/**
+ * Determines whether a prompt is a contextual follow-up referring back to a prior conversation turn.
+ */
+function isFollowUpQuestion(string $query, array $historyMessages = []): bool {
+    $trimmed = trim($query);
+    if ($trimmed === "" || empty($historyMessages)) {
+        return false;
+    }
+
+    $low = strtolower($trimmed);
+
+    // Never hijack explicit non-health standalone topics (trivia, code, geography, etc.)
+    if (preg_match('/\b(capital of|president of|prime minister|python|javascript|java|kotlin|html|css|sql|code|programming|movie|weather|stock price|cricket|football|world cup|recipe for cake|translate)\b/i', $low)
+        && !preg_match('/\b(it|that|this|them|prevent|treat|fever|sleep|heart|water|protein|workout)\b/i', $low)
+    ) {
+        return false;
+    }
+
+    // Explicit pronoun or follow-up intent phrases
+    if (preg_match('/\b(it|its|that|this|those|these|them)\b/i', $low)) {
+        return true;
+    }
+    if (preg_match('/\b(prevent|prevention|avoid|treat|treatment|cure|manage|control|lower|reduce|raise|improve|fix|relieve|stop|recover|recovery|remedy|remedies|causes?|reasons?|symptoms?|signs?|risks?|complications?|side effects?|how long|what else|anything else|tell me more|explain more|more details|what should i do|what can i do|next steps?)\b/i', $low)) {
+        return true;
+    }
+
+    // Short ellipsis follow-ups (<= 6 words) like "and food?", "why?", "precautions?"
+    $wordCount = count(preg_split('/\s+/', $low, -1, PREG_SPLIT_NO_EMPTY));
+    if ($wordCount <= 6 && preg_match('/\b(why|how|when|precautions?|tips?|diet|food|water|medicine|meds|seriously|serious|dangerous)\b/i', $low)) {
+        return true;
+    }
+
+    return false;
+}
+
+/**
+ * Detects if a query references core clinical, wellness, nutrition, or fitness topics.
+ */
 function isHealthKnowledgeQuery($query) {
     $low = strtolower($query);
     $healthTerms = [
@@ -328,13 +491,21 @@ function isHealthKnowledgeQuery($query) {
 /**
  * Searches verified RAG knowledge base.
  */
-function searchKnowledgeBase($conn, $query, $limit = 3) {
+function searchKnowledgeBase($conn, $query, $limit = 3, array $historyMessages = []) {
     $results = [];
+    $effectiveQuery = $query;
     if (!isHealthKnowledgeQuery($query)) {
-        return $results;
+        if (!isFollowUpQuestion($query, $historyMessages)) {
+            return $results;
+        }
+        $recentTopic = extractRecentConversationTopic($historyMessages);
+        if (empty($recentTopic["topic_key"]) || $recentTopic["search_hint"] === "") {
+            return $results;
+        }
+        $effectiveQuery = trim($query . " " . $recentTopic["search_hint"]);
     }
 
-    $cleanQuery = trim(preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $query));
+    $cleanQuery = trim(preg_replace('/[^\p{L}\p{N}\s]/u', ' ', $effectiveQuery));
     if (empty($cleanQuery)) {
         return $results;
     }
@@ -420,10 +591,14 @@ function searchKnowledgeBase($conn, $query, $limit = 3) {
 /**
  * Detects if user query is inquiring about their personal vitals or health metrics.
  */
-function isUserPersonalHealthQuery($query) {
+function isUserPersonalHealthQuery($query, array $historyMessages = []) {
     $low = strtolower($query);
-    if (preg_match('/\b(my|i|today|stats|vitals|readiness|workout|train|score|progress|sleep|steps|water|heart|bpm|pulse|bp|blood pressure|spo2|oxygen|bmi|weight|diet|meal|food)\b/i', $low)) {
+    if (preg_match('/\b(my|i|today|stats|vitals|readiness|workout|train|score|progress|sleep|steps|water|heart|bpm|pulse|bp|blood pressure|spo2|oxygen|bmi|weight|diet|meal|food|fever|sick)\b/i', $low)) {
         return true;
+    }
+    if (isFollowUpQuestion($query, $historyMessages)) {
+        $recentTopic = extractRecentConversationTopic($historyMessages);
+        return !empty($recentTopic["topic_key"]);
     }
     return false;
 }
@@ -458,7 +633,7 @@ function loadConversationHistory($conn, $userId, $limit = 10, $sessionId = null)
     $rows = [];
     while ($r = $res->fetch_assoc()) {
         $content = trim((string)($r["msg_content"] ?? ""));
-        if ($content === "") continue;
+        if (isFallbackOrErrorMessage($content)) continue;
         $rows[] = [
             "role" => (strcasecmp(trim((string)$r["sender"]), "user") === 0) ? "user" : "assistant",
             "content" => $content
@@ -884,6 +1059,8 @@ You are VitalSync AI, a concise, accurate wellness, nutrition, and fitness assis
 - **Detailed / breakdown requests** (multi-item meal macro breakdown, workout routine, full daily summary): Provide a clean, structured breakdown with exact numbers and totals.
 - **Branding**: Refer to yourself only as VitalSync AI. Never display internal model names or raw system/prompt tags.
 - **Unknown or Unsupported Requests**: Whenever you cannot answer a request reliably, lack required context/capability, or receive an out-of-scope/unknown query, respond with the exact message: Sorry I can't assist with you
+- **Plain, Natural Tone**: Respond warmly and conversationally without stiff boilerplate openers (never write "Here is verified reference information regarding..."). Use plain everyday terms (e.g., "shortness of breath" instead of "dyspnea"), and tailor advice sensibly to symptoms and vitals (recommend rest and fluids rather than exercise when fever or illness is reported).
+- **Multi-Turn Follow-Ups**: Always resolve pronouns and short follow-up questions (e.g., "how to prevent it", "what causes that", "what should I do") using prior conversation turns and live vitals. Never return "Sorry I can't assist with you" to a follow-up on a health, symptom, nutrition, sleep, vitals, or fitness topic already being discussed.
 - **NLP Tolerance**: Understand typos, shorthand, and informal phrasing naturally without pointing them out.
 
 ### MACRO BREAKDOWNS, QUANTITY MULTIPLICATION & COMBINED TOTALS:
@@ -924,7 +1101,9 @@ EOT;
     if (!empty($ragArticles)) {
         $prompt .= "\n\n### VERIFIED KNOWLEDGE BASE REFERENCE:\n";
         foreach ($ragArticles as $art) {
-            $prompt .= "- {$art['topic']}: {$art['content']}\n";
+            $topic = sanitizeAiResponseText((string)$art['topic']);
+            $content = sanitizeAiResponseText((string)$art['content']);
+            $prompt .= "- {$topic}: {$content}\n";
         }
     }
 
@@ -932,10 +1111,128 @@ EOT;
 }
 
 /**
- * Intelligent zero-downtime fallback engine if Ollama is starting or unavailable.
- * Strictly enforces hardware warnings, BMI guidance, step deficits, and meal breakdowns.
+ * Builds a tailored, natural response for contextual follow-up questions (e.g. "how to prevent it")
+ * anchored to the prior topic and live user telemetry.
  */
-function generateIntelligentFallbackReply($userText, array $ctx, array $ragArticles = []) {
+function buildContextualFollowUpReply(string $userText, string $topicKey, array $ctx): ?string {
+    $low = strtolower(trim($userText));
+    $water = (int)($ctx["water_current_ml"] ?? 0);
+    $waterTarget = (int)($ctx["water_target_ml"] ?? 2500);
+    $waterStr = number_format($water);
+    $wTargetStr = number_format($waterTarget);
+    $sleepRaw = $ctx["last_sleep_hours"] ?? "NOT_RECORDED";
+    $sleepNote = ($sleepRaw !== "NOT_RECORDED") ? "**{$sleepRaw}** logged recently" : "aim for **7–9 hours** per night";
+
+    $intent = "general";
+    if (preg_match('/\b(prevent|prevention|avoid|stop getting|keep away|protect|precaution|precautions|reduce risk)\b/i', $low)) {
+        $intent = "prevent";
+    } elseif (preg_match('/\b(treat|treatment|cure|manage|control|lower|reduce|fix|relieve|remedy|remedies|recover|recovery|what should i do|what can i do|medicine|meds|help it)\b/i', $low)) {
+        $intent = "treat";
+    } elseif (preg_match('/\b(cause|causes|reason|reasons|why|trigger|triggers|how did)\b/i', $low)) {
+        $intent = "causes";
+    } elseif (preg_match('/\b(how long|duration|warning|serious|dangerous|doctor|hospital|emergency|signs?|symptoms?)\b/i', $low)) {
+        $intent = "warnings";
+    }
+
+    $guidanceMap = [
+        "fever" => [
+            "prevent" => "**How to Prevent Fever & Common Infections**\n\n" .
+                "• **Hand & Hygiene Habits**: Wash hands thoroughly with soap and water for 20 seconds before meals and after touching shared surfaces, and avoid touching your eyes, nose, or mouth.\n" .
+                "• **Hydration & Airway Defense**: Stay consistently hydrated (you have **{$waterStr} / {$wTargetStr} ml** logged today) so nasal and throat membranes stay effective at trapping pathogens.\n" .
+                "• **Sleep & Immune Resilience**: Prioritize restorative sleep ({$sleepNote}) alongside nutrient-dense meals with adequate protein, vitamin D, and zinc.\n" .
+                "• **Exposure & Food Safety**: Avoid close contact with people who have active respiratory symptoms, ventilate indoor rooms, handle/cook food safely, and stay current on recommended vaccinations.\n\n" .
+                "Since you mentioned having a fever now, focus on **rest and fluids** until your temperature stays normal without fever-reducing medication, and seek medical care if it rises above **103°F (39.4°C)** or comes with stiffness or shortness of breath.",
+            "treat" => "**Managing a Fever Safely**\n\n" .
+                "• **Rest & Fluids First**: Pause workouts and prioritize rest. You currently have **{$waterStr} / {$wTargetStr} ml** logged today—sip water, broth, or an oral electrolyte solution regularly to replace fluid lost through heat and sweating.\n" .
+                "• **Stay Comfortable**: Wear light, breathable clothing, keep your room comfortably cool, and consider a lukewarm sponge bath if uncomfortable (avoid ice-cold baths).\n" .
+                "• **Monitor Vitals**: Fever naturally raises resting heart rate by ~8–10 BPM per 1°C rise. Check in with a doctor if a fever persists > 3 days, reaches **> 103°F (39.4°C)**, or includes shortness of breath, confusion, or severe headache.",
+            "causes" => "**Common Causes of Fever**\n\n" .
+                "• **Infections**: Most short-term fevers happen when your immune system raises your body's thermostat to fight viral infections (cold, flu, COVID-19) or bacterial infections.\n" .
+                "• **Other Triggers**: Dehydration, heat exhaustion, inflammatory flare-ups, or post-vaccination immune responses can also temporarily elevate temperature.\n\n" .
+                "Track your fluids (**{$waterStr} / {$wTargetStr} ml** logged today) and seek medical review if fever lasts more than 48–72 hours or exceeds **103°F (39.4°C)**.",
+            "warnings" => "**Fever Duration & Warning Signs**\n\n" .
+                "• **Typical Timeline**: Most mild viral fevers ease within **2–3 days** with rest and steady hydration (**{$waterStr} / {$wTargetStr} ml** logged today).\n" .
+                "• **Seek Prompt Medical Care**: Temperature **> 103°F (39.4°C)**, fever lasting over 3 days, shortness of breath, chest pain, stiff neck, confusion, rash, or inability to keep fluids down."
+        ],
+        "dehydration" => [
+            "prevent" => "**How to Prevent Dehydration**\n\n" .
+                "• **Steady Sipping**: Sip water consistently across the day rather than chugging late at night—you are at **{$waterStr} / {$wTargetStr} ml** today.\n" .
+                "• **Replace Electrolytes**: During fever, heat, or heavy sweating, include sodium and potassium (oral rehydration salts, coconut water, broth, or lightly salted meals).\n" .
+                "• **Watch Early Cues**: Dark urine, dry mouth, dizziness, or an unusually elevated resting heart rate signal that fluid intake is lagging.",
+            "treat" => "**Rehydrating Safely**\n\n" .
+                "• Take small, frequent sips of water or an **oral electrolyte solution (ORS)** rather than large gulps, especially if nauseated—you have **{$waterStr} / {$wTargetStr} ml** logged today.\n" .
+                "• Avoid caffeine and alcohol until urine returns to a pale-straw color and resting heart rate settles."
+        ],
+        "blood_pressure" => [
+            "prevent" => "**How to Keep Blood Pressure Healthy**\n\n" .
+                "• **DASH & Sodium Balance**: Keep daily sodium below **2,300 mg** (ideally ~1,500 mg if elevated) and emphasize potassium-rich vegetables, fruit, beans, and whole grains.\n" .
+                "• **Consistent Cardio & Hydration**: Aim for **150 minutes/week** of brisk walking or cycling alongside steady daily water intake (**{$waterStr} / {$wTargetStr} ml** logged today).\n" .
+                "• **Sleep & Stress Control**: Protect sleep quality ({$sleepNote}) and use slow breathing (4s inhale / 6s exhale) to lower sympathetic vascular tone.",
+            "treat" => "**Supporting Healthy Blood Pressure Readings**\n\n" .
+                "• Sit quietly for 5 minutes with feet flat and arm at heart level before taking a reading.\n" .
+                "• Reduce packaged/salty foods, prioritize daily walks, manage stress, and consult a physician if readings stay **>= 130/80 mmHg** or spike above **180/120 mmHg**."
+        ],
+        "heart_rate" => [
+            "prevent" => "**Supporting a Steady Resting Heart Rate**\n\n" .
+                "• **Hydration & Fever Control**: Dehydration and fever elevate resting BPM—keep fluids steady (**{$waterStr} / {$wTargetStr} ml** logged today).\n" .
+                "• **Aerobic Base & Recovery**: Regular moderate cardio strengthens cardiac stroke volume over time, while adequate sleep ({$sleepNote}) and limiting late caffeine prevent unnecessary spikes.",
+            "treat" => "**Settling an Elevated Heart Rate**\n\n" .
+                "• Rest quietly, hydrate (**{$waterStr} / {$wTargetStr} ml** logged today), and practice slow 4s-inhale / 6s-exhale resonance breathing for 3–5 minutes.\n" .
+                "• Seek medical evaluation if resting HR stays **> 100 BPM** at rest or occurs with dizziness, chest pressure, or shortness of breath."
+        ],
+        "sleep" => [
+            "prevent" => "**How to Prevent Poor Sleep & Restless Nights**\n\n" .
+                "• **Consistent Schedule**: Wake up and go to bed within a 30-minute window daily (even on weekends).\n" .
+                "• **Cool, Dark Room**: Keep your bedroom around **18–20°C (65–68°F)** and dim screens 60 minutes before bed.\n" .
+                "• **Timing Matters**: Finish heavy meals **2–3 hours** before sleep and cut off caffeine at least 8 hours prior.",
+            "treat" => "**Improving Tonight's Sleep Recovery**\n\n" .
+                "• Get morning sunlight within 30 minutes of waking to anchor your circadian rhythm, keep evening lighting warm, and try 5 minutes of slow breathing before bed ({$sleepNote})."
+        ],
+        "stress_hrv" => [
+            "prevent" => "**Protecting HRV & Preventing Stress Burnout**\n\n" .
+                "• **Daily Nervous System Reset**: Spend 5 minutes on slow resonance breathing (**4s inhale, 6s exhale**) to activate parasympathetic tone.\n" .
+                "• **Recovery Basics**: Balance hard training days with light recovery walks, steady hydration (**{$waterStr} / {$wTargetStr} ml** logged), and consistent sleep ({$sleepNote})."
+        ],
+        "headache" => [
+            "prevent" => "**Preventing Everyday Headaches**\n\n" .
+                "• **Hydration & Regular Meals**: Mild dehydration and skipped meals are frequent triggers—keep fluids steady (**{$waterStr} / {$wTargetStr} ml** logged today).\n" .
+                "• **Screen & Posture Breaks**: Take 5-minute eye/neck breaks every hour, and prioritize consistent sleep ({$sleepNote}). Seek medical care if a headache is sudden/severe or paired with high fever or stiff neck."
+        ],
+        "muscle_workout" => [
+            "prevent" => "**Preventing Excess Muscle Soreness & Strains**\n\n" .
+                "• **Warm-Up & Progression**: Spend 5–10 minutes warming up before heavy sets and increase training volume gradually (**10–20 tough sets/muscle/week**).\n" .
+                "• **Protein, Sleep & Hydration**: Hit **1.6–2.2 g protein/kg**, stay hydrated (**{$waterStr} / {$wTargetStr} ml** logged today), and sleep **7–9 hours** so muscle tissue repairs smoothly."
+        ],
+        "hydration" => [
+            "prevent" => "**Keeping Daily Hydration on Track**\n\n" .
+                "• Keep a **500 ml** bottle within reach and aim for small sips every 1–2 hours (**{$waterStr} / {$wTargetStr} ml** logged today). Add extra fluids during workouts, heat, or illness."
+        ]
+    ];
+
+    if (isset($guidanceMap[$topicKey])) {
+        $options = $guidanceMap[$topicKey];
+        if (isset($options[$intent])) {
+            return $options[$intent];
+        }
+        return $options["prevent"] ?? $options["treat"] ?? reset($options);
+    }
+
+    // Generic follow-up support for remaining wellness domains (spo2, steps_activity, bmi_weight, nutrition_diet)
+    $fallbackByTopic = [
+        "spo2" => "**Supporting Healthy Oxygen Levels (SpO2)**\n\n• Normal resting SpO2 is **95–100%**. Avoid smoking/vaping, take slow deep breaths if feeling winded, stay hydrated (**{$waterStr} / {$wTargetStr} ml** logged), and seek medical care promptly if SpO2 drops below **92%** or you notice shortness of breath.",
+        "steps_activity" => "**Staying Consistent with Daily Activity**\n\n• Break movement into **10–15 minute walks** after meals, set hourly stand reminders, and avoid sudden jumps in mileage to protect joints (**" . number_format((int)($ctx["steps_current"] ?? 0)) . " / " . number_format((int)($ctx["steps_target"] ?? 10000)) . " steps** logged today).",
+        "bmi_weight" => "**Sustainable Weight & Body Composition Guidance**\n\n• Focus on a modest **300–400 kcal** deficit, **1.6–2.0 g protein/kg**, high-fiber whole foods, **8,000–10,000 daily steps**, and consistent sleep ({$sleepNote}).",
+        "nutrition_diet" => "**Balanced Nutrition Follow-Up**\n\n• Anchor each meal around **25–40g lean protein**, colorful vegetables, whole-food carbs sized to your activity, and steady hydration (**{$waterStr} / {$wTargetStr} ml** logged today)."
+    ];
+
+    return $fallbackByTopic[$topicKey] ?? null;
+}
+
+/**
+ * Intelligent zero-downtime fallback engine if Ollama is starting or unavailable.
+ * Strictly enforces hardware warnings, BMI guidance, step deficits, follow-up resolution, and meal breakdowns.
+ */
+function generateIntelligentFallbackReply($userText, array $ctx, array $ragArticles = [], array $historyMessages = []) {
     $low = strtolower(trim($userText));
     $name = $ctx["name"] ?: "there";
 
@@ -1055,10 +1352,39 @@ function generateIntelligentFallbackReply($userText, array $ctx, array $ragArtic
         return "Hello {$name}! I'm tracking your activity: **{$stepsStr} / {$targetStr} steps** and **" . number_format($water) . " ml** water logged today. Ask me anything about your steps, diet plan, workout readiness, or live vitals!";
     }
 
+    // 9b. Context-Aware Multi-Turn Follow-Up Resolution (e.g., "HOW TO PREVENT IT" after "i got fever")
+    if (isFollowUpQuestion($userText, $historyMessages)) {
+        $recentTopic = extractRecentConversationTopic($historyMessages);
+        if (!empty($recentTopic["topic_key"])) {
+            $followUpReply = buildContextualFollowUpReply($userText, $recentTopic["topic_key"], $ctx);
+            if ($followUpReply !== null) {
+                return $followUpReply;
+            }
+        }
+    }
+
     // 10. RAG Knowledge Base Retrieval Fallback
     if (!empty($ragArticles)) {
         $art = $ragArticles[0];
-        return "Here is verified reference information regarding **{$art['topic']}**:\n\n{$art['content']}\n\n• Maintain consistent hydration (**" . number_format($water) . " ml** logged) and daily movement to support optimal physiological recovery!";
+        $topic = sanitizeAiResponseText(trim((string)($art["topic"] ?? "Health Guidance")));
+        $content = sanitizeAiResponseText(trim((string)($art["content"] ?? "")));
+        $waterTarget = (int)($ctx["water_target_ml"] ?? 2500);
+        $waterStr = number_format($water);
+        $wTargetStr = number_format($waterTarget);
+        $combined = strtolower($low . " " . $topic . " " . $content);
+
+        if (preg_match('/\b(fever|chills|temperature|dehydrat|flu|cold|cough|infection|nausea|vomit|sick|illness|headache)\b/', $combined)) {
+            $hydrationNote = $water < $waterTarget
+                ? "you have **{$waterStr} / {$wTargetStr} ml** logged today—sip water or an oral electrolyte solution steadily to replace fluid loss."
+                : "you've logged **{$waterStr} / {$wTargetStr} ml** today—keep sipping water or electrolytes as needed while resting.";
+            $tip = "• **Recovery Focus**: Prioritize rest rather than strenuous exercise until your temperature stays normal without medication, and {$hydrationNote}";
+        } elseif (preg_match('/\b(sleep|insomnia|circadian|melatonin|rest|fatigue)\b/', $combined)) {
+            $tip = "• **Wind-Down Tip**: Keep evening lights dim, avoid caffeine late in the day, and maintain consistent sleep and wake times (**{$waterStr} / {$wTargetStr} ml** water logged today).";
+        } else {
+            $tip = "• **Daily Balance**: Pair consistent hydration (**{$waterStr} / {$wTargetStr} ml** logged today) with light-to-moderate activity suited to how you feel.";
+        }
+
+        return "**{$topic}**\n\n{$content}\n\n{$tip}";
     }
 
     // 11. Unanswerable / Unknown Query Fallback

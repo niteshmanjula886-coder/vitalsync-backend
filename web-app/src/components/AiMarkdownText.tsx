@@ -24,8 +24,17 @@ function renderInlineFormatting(line: string): React.ReactNode[] {
   });
 }
 
+function normalizeChatText(raw: string): string {
+  return raw
+    .replace(/\u252c\u2591|\u00c2\u00b0|\ufffd(?=\s*[CF]\b)/g, '\u00b0')
+    .replace(/\b(D|d)yspnea\b/g, (_, lead: string) =>
+      lead === 'D' ? 'Shortness of breath' : 'shortness of breath'
+    )
+    .replace(/^Here is verified reference information regarding \*\*(.+?)\*\*:\s*/i, '**$1**\n\n');
+}
+
 export function AiMarkdownText({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/);
+  const lines = normalizeChatText(text).split(/\r?\n/);
   const elements: React.ReactNode[] = [];
   let listItems: { ordered: boolean; items: string[] } | null = null;
 
@@ -103,5 +112,12 @@ export function AiMarkdownText({ text }: { text: string }) {
 
   flushList(lines.length);
 
-  return <div className="space-y-1.5 text-sm">{elements}</div>;
+  return (
+    <div
+      className="space-y-1.5 text-sm font-sans"
+      style={{ fontFamily: '"Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif' }}
+    >
+      {elements}
+    </div>
+  );
 }

@@ -70,11 +70,13 @@ if ($method === "GET") {
     $messages = [];
     while ($r = $result->fetch_assoc()) {
         $normSender = (strcasecmp(trim((string)$r["sender"]), "user") === 0) ? "USER" : "AI";
+        $rawText = (string)($r["msg_content"] ?? "");
+        $cleanText = ($normSender === "AI") ? sanitizeAiResponseText($rawText) : $rawText;
         $messages[] = [
             "id" => (string)$r["id"],
             "sessionId" => (int)($r["session_id"] ?? $sessionId),
             "sender" => $normSender,
-            "text" => (string)($r["msg_content"] ?? ""),
+            "text" => $cleanText,
             "timeText" => $r["time_text"] ?: date("h:i A", strtotime($r["created_at"])),
             "modelUsed" => $r["model_used"] ?? "vitalsync:ai-engine"
         ];
@@ -150,7 +152,7 @@ if ($method === "POST") {
         foreach ($clientHist as $ch) {
             if (!is_array($ch)) continue;
             $cText = trim((string)($ch["content"] ?? ""));
-            if ($cText === "") continue;
+            if (isFallbackOrErrorMessage($cText)) continue;
             $cRole = (strtolower(trim((string)($ch["role"] ?? "user"))) === "assistant") ? "assistant" : "user";
             $historyMessages[] = ["role" => $cRole, "content" => $cText];
         }
@@ -163,11 +165,11 @@ if ($method === "POST") {
     $userMsgId = $uStmt->insert_id;
     $uStmt->close();
 
-    // 4. Perform RAG Knowledge Base Retrieval
-    $ragArticles = searchKnowledgeBase($conn, $userText, 1);
+    // 4. Perform RAG Knowledge Base Retrieval (context-aware across recent turns)
+    $ragArticles = searchKnowledgeBase($conn, $userText, 1, $historyMessages);
 
     // 5. Fetch comprehensive live user context + optional client live snapshot
-    $isPersonalHealth = isUserPersonalHealthQuery($userText);
+    $isPersonalHealth = isUserPersonalHealthQuery($userText, $historyMessages);
     $healthContext = fetchUserHealthContext($conn, $userId);
     $clientLiveContext = trim((string)($data["live_context"] ?? $data["liveContext"] ?? ""));
 
@@ -203,21 +205,24 @@ if ($method === "POST") {
 
         $accumulated = "";
         $streamWorked = streamAiChat($aiInput, $systemPrompt, function($chunk, $done) use (&$accumulated) {
-            $accumulated .= $chunk;
-            echo "data: " . json_encode(["chunk" => $chunk, "done" => $done]) . "\n\n";
+            $cleanChunk = sanitizeAiResponseText((string)$chunk);
+            $accumulated .= $cleanChunk;
+            echo "data: " . json_encode(["chunk" => $cleanChunk, "done" => $done], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
             @flush();
         });
 
         if (!$streamWorked || empty($accumulated)) {
-            $fallback = generateIntelligentFallbackReply($userText, $healthContext, $ragArticles);
+            $fallback = sanitizeAiResponseText(generateIntelligentFallbackReply($userText, $healthContext, $ragArticles, $historyMessages));
             $words = explode(" ", $fallback);
             foreach ($words as $idx => $w) {
                 $isLast = ($idx === count($words) - 1);
-                echo "data: " . json_encode(["chunk" => $w . " ", "done" => $isLast]) . "\n\n";
+                echo "data: " . json_encode(["chunk" => $w . " ", "done" => $isLast], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n\n";
                 @flush();
                 usleep(12000);
             }
             $accumulated = $fallback;
+        } else {
+            $accumulated = sanitizeAiResponseText($accumulated);
         }
 
         $aStmt = $conn->prepare("INSERT INTO ai_chat_messages (user_id, session_id, sender, message, message_text, time_text, model_used) VALUES (?, ?, 'ai', ?, ?, ?, 'vitalsync:ai-engine')");
@@ -232,12 +237,12 @@ if ($method === "POST") {
     $aiResult = callAiChat($aiInput, $systemPrompt);
 
     if ($aiResult !== null && !empty($aiResult["text"])) {
-        $aiReply = $aiResult["text"];
+        $aiReply = sanitizeAiResponseText((string)$aiResult["text"]);
         $modelUsed = $aiResult["model"];
         $tokensUsed = $aiResult["eval_count"] ?? 0;
     } else {
         // Multi-domain RAG-enhanced intelligent reasoning
-        $aiReply = generateIntelligentFallbackReply($userText, $healthContext, $ragArticles);
+        $aiReply = sanitizeAiResponseText(generateIntelligentFallbackReply($userText, $healthContext, $ragArticles, $historyMessages));
         $modelUsed = $isPersonalHealth ? "vitals:personal-sync" : (!empty($ragArticles) ? "rag:verified-kb" : "vitalsync:ai-engine");
         $tokensUsed = 0;
     }
