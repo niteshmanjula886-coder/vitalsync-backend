@@ -12,7 +12,7 @@ import type { AppSettingsDto, HealthGoalsBundle, User } from '../types/auth';
 const USER_CACHE_KEY = 'vitalsync_user_cache';
 const ONBOARDING_KEY = 'vitalsync_onboarding_completed';
 const EXPIRED_MSG_KEY = 'vitalsync_session_expired_message';
-const DEFAULT_TIMEOUT_MINUTES = 30;
+const DEFAULT_TIMEOUT_MINUTES = 7 * 24 * 60; // 7 days (matches persistent PHP session TTL)
 
 interface AuthContextValue {
   user: User | null;

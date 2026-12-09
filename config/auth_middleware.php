@@ -2,10 +2,13 @@
 
 date_default_timezone_set("Asia/Kolkata");
 
-header("Content-Type: application/json; charset=utf-8");
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Tunnel-Skip-Anti-Abuse");
+require_once __DIR__ . "/session_bootstrap.php";
+sendVitalSyncCorsHeaders("GET, POST, PUT, DELETE, OPTIONS");
+initPersistentVitalSyncSession(604800);
+
+if (!headers_sent()) {
+    header("Content-Type: application/json; charset=utf-8");
+}
 
 if (($_SERVER["REQUEST_METHOD"] ?? "") === "OPTIONS") {
     http_response_code(200);
@@ -85,6 +88,15 @@ function resolveUserIdOrDie($conn, $allowGuestFallback = false) {
         }
     }
 
+    // 4. Fallback to persistent PHP session if present
+    if ($userId <= 0 && $email === "" && session_status() === PHP_SESSION_ACTIVE) {
+        if (!empty($_SESSION["user_id"]) && is_numeric($_SESSION["user_id"])) {
+            $userId = (int)$_SESSION["user_id"];
+        } elseif (!empty($_SESSION["email"]) && filter_var($_SESSION["email"], FILTER_VALIDATE_EMAIL)) {
+            $email = strtolower(trim((string)$_SESSION["email"]));
+        }
+    }
+
     // Verify user exists in database
     if ($userId > 0) {
         $stmt = $conn->prepare("SELECT id FROM users WHERE id = ? LIMIT 1");
@@ -92,7 +104,12 @@ function resolveUserIdOrDie($conn, $allowGuestFallback = false) {
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
-        if ($row) return (int)$row["id"];
+        if ($row) {
+            if (session_status() === PHP_SESSION_ACTIVE && empty($_SESSION["user_id"])) {
+                $_SESSION["user_id"] = (int)$row["id"];
+            }
+            return (int)$row["id"];
+        }
     }
 
     if ($email !== "") {
@@ -101,7 +118,13 @@ function resolveUserIdOrDie($conn, $allowGuestFallback = false) {
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
-        if ($row) return (int)$row["id"];
+        if ($row) {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                $_SESSION["user_id"] = (int)$row["id"];
+                $_SESSION["email"] = $email;
+            }
+            return (int)$row["id"];
+        }
     }
 
     // If fallback is enabled (for local testing with primary user when unspecified)

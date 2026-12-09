@@ -1,10 +1,18 @@
 <?php
 
-header("Access-Control-Allow-Origin: *");
-header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Tunnel-Skip-Anti-Abuse");
-header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
-header("Content-Type: application/json; charset=UTF-8");
-if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(200); exit(); }
+if (file_exists(__DIR__ . "/../config/session_bootstrap.php")) {
+    require_once __DIR__ . "/../config/session_bootstrap.php";
+    sendVitalSyncCorsHeaders("POST, GET, OPTIONS");
+    initPersistentVitalSyncSession(604800, false);
+} elseif (!headers_sent()) {
+    header("Access-Control-Allow-Origin: *");
+    header("Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With, X-Tunnel-Skip-Anti-Abuse");
+    header("Access-Control-Allow-Methods: POST, GET, OPTIONS");
+}
+if (!headers_sent()) {
+    header("Content-Type: application/json; charset=UTF-8");
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'OPTIONS') { http_response_code(200); exit(); }
 
 if (file_exists(__DIR__ . "/../config/db.php")) {
     require_once __DIR__ . "/../config/db.php";
@@ -123,6 +131,13 @@ if (file_exists(__DIR__ . "/../config/url_helper.php")) {
     }
 
     $userId = (int)$user["id"];
+
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        $_SESSION["user_id"] = $userId;
+        $_SESSION["email"] = $email;
+        $_SESSION["login_at"] = time();
+        @session_write_close();
+    }
 
     // Record login session safely
     try {

@@ -65,6 +65,7 @@ export const aiService = {
 
     const res = await fetch(`${base}/ai/chat.php?stream=1`, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',

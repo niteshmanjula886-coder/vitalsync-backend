@@ -9,9 +9,26 @@ export function isTunnelHost(url: string): boolean {
   return /(loca\.lt|ngrok|trycloudflare\.com)/i.test(url);
 }
 
+function alignHostToBrowserOrigin(configuredUrl: string): string {
+  if (typeof window === 'undefined') return configuredUrl;
+  try {
+    const parsed = new URL(configuredUrl, window.location.origin);
+    const browserHost = window.location.hostname;
+    const isLocalTarget = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const isBrowserLocal = browserHost === 'localhost' || browserHost === '127.0.0.1';
+    if (browserHost && (isLocalTarget || isBrowserLocal) && parsed.hostname !== browserHost) {
+      parsed.hostname = browserHost;
+      return parsed.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // keep configuredUrl if relative or unparseable
+  }
+  return configuredUrl;
+}
+
 export function resolveApiBaseUrl(): string {
   if (!ENV.USE_PROXY) {
-    return ENV.API_BASE_URL;
+    return alignHostToBrowserOrigin(ENV.API_BASE_URL);
   }
 
   // If built static bundle is served directly under Apache (not Vite dev/preview), bypass /vs-api proxy cleanly
@@ -19,7 +36,7 @@ export function resolveApiBaseUrl(): string {
     const isApacheSubpath = window.location.pathname.includes('/vitalsync_background');
     const isStandardWebPort = window.location.port === '' || window.location.port === '80' || window.location.port === '443';
     if (isApacheSubpath || (isStandardWebPort && window.location.port !== '4173')) {
-      return ENV.API_BASE_URL;
+      return alignHostToBrowserOrigin(ENV.API_BASE_URL);
     }
   }
 

@@ -42,9 +42,17 @@ export class ApiError extends Error {
   }
 }
 
+export function touchStoredSession(): void {
+  const cur = getStoredSession();
+  if (cur) {
+    saveStoredSession({ ...cur, lastActiveTimestamp: Date.now() });
+  }
+}
+
 export const api = axios.create({
   baseURL: resolveApiBaseUrl(),
   timeout: 15000, // Fast failure on dead/stalled Apache or MySQL; extended dynamically for AI endpoints
+  withCredentials: true,
   headers: {
     Accept: 'application/json',
     'Content-Type': 'application/json',
@@ -93,6 +101,43 @@ function logApiDiagnostic(
   );
 }
 
+let pendingSessionCheck: Promise<boolean> | null = null;
+
+async function confirmSessionExpiredWithServer(): Promise<boolean> {
+  const session = getStoredSession();
+  if (!session) return true;
+  if (pendingSessionCheck) return pendingSessionCheck;
+
+  pendingSessionCheck = (async () => {
+    try {
+      const token = session.userId > 0 ? String(session.userId) : session.email;
+      const res = await axios.get(`${resolveApiBaseUrl()}/auth/profile.php`, {
+        params: {
+          user_id: session.userId > 0 ? session.userId : undefined,
+          email: session.email || undefined,
+        },
+        withCredentials: true,
+        timeout: 6000,
+        headers: {
+          Accept: 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      return res.status === 401;
+    } catch (checkErr) {
+      if (axios.isAxiosError(checkErr) && checkErr.response?.status === 401) {
+        return true;
+      }
+      // Do not wipe cached session on transient network/timeout hiccups
+      return false;
+    } finally {
+      pendingSessionCheck = null;
+    }
+  })();
+
+  return pendingSessionCheck;
+}
+
 // Response interceptor: validate JSON payload, normalize HTTP/network failures & handle 401 session expiry
 api.interceptors.response.use(
   (response) => {
@@ -108,9 +153,10 @@ api.interceptors.response.use(
       logApiDiagnostic(response.config?.method, response.config?.baseURL, reqUrl, response.status, msg);
       return Promise.reject(new ApiError(msg, response.status || 502, 'INVALID_HTML_RESPONSE'));
     }
+    touchStoredSession();
     return response;
   },
-  (error: AxiosError<{ message?: string; status?: string }>) => {
+  async (error: AxiosError<{ message?: string; status?: string }>) => {
     const status = error.response?.status ?? 0;
     const url = error.config?.url ?? '';
     const isAuthCredentialCall =
@@ -118,16 +164,20 @@ api.interceptors.response.use(
       url.includes('/auth/signup.php') ||
       url.includes('/auth/reset_password.php');
 
-    if (status === 401 && !isAuthCredentialCall) {
-      window.dispatchEvent(
-        new CustomEvent(SESSION_EXPIRED_EVENT, {
-          detail: {
-            message:
-              error.response?.data?.message ||
-              'Your session is no longer valid or has expired. Please sign in again.',
-          },
-        })
-      );
+    if (error.response && status === 401 && !isAuthCredentialCall) {
+      const isProfileCheck = url.includes('/auth/profile.php');
+      const confirmedExpired = isProfileCheck ? true : await confirmSessionExpiredWithServer();
+      if (confirmedExpired) {
+        window.dispatchEvent(
+          new CustomEvent(SESSION_EXPIRED_EVENT, {
+            detail: {
+              message:
+                error.response?.data?.message ||
+                'Your session is no longer valid or has expired. Please sign in again.',
+            },
+          })
+        );
+      }
     }
 
     const message = extractApiError(error);
