@@ -49,8 +49,17 @@ $checkStmt->close();
 $recordId = 0;
 if ($existing) {
     $recordId = (int)$existing["id"];
+    $mergedSteps = max((int)$existing["step_count"], $stepCount);
+    $mergedDistance = max((float)$existing["distance_km"], $distanceKm);
+    $mergedCalories = max((int)$existing["calories_kcal"], $caloriesKcal);
+    $mergedActiveMinutes = max((int)$existing["active_minutes"], $activeMinutes);
+    $stepCount = $mergedSteps;
+    $distanceKm = $mergedDistance;
+    $caloriesKcal = $mergedCalories;
+    $activeMinutes = $mergedActiveMinutes;
+
     $uStmt = $conn->prepare("UPDATE steps_logs SET step_count = ?, target_steps = ?, distance_km = ?, calories_kcal = ?, active_minutes = ? WHERE id = ?");
-    $uStmt->bind_param("iidiii", $stepCount, $targetSteps, $distanceKm, $caloriesKcal, $activeMinutes, $recordId);
+    $uStmt->bind_param("iidiii", $mergedSteps, $targetSteps, $mergedDistance, $mergedCalories, $mergedActiveMinutes, $recordId);
     $uStmt->execute();
     $uStmt->close();
 } else {
