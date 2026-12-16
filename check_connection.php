@@ -15,11 +15,16 @@ $serverIp = $_SERVER["SERVER_ADDR"] ?? gethostbyname(gethostname());
 $dbOnline = false;
 $dbError = null;
 
+$dbHost = getenv("DB_HOST") ?: "127.0.0.1";
+$dbUser = getenv("DB_USER") ?: "root";
+$dbPass = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
+$dbName = getenv("DB_NAME") ?: "vitalsync";
+
 $mysqli = mysqli_init();
 if ($mysqli) {
     $mysqli->options(MYSQLI_OPT_CONNECT_TIMEOUT, 2);
     try {
-        if (@$mysqli->real_connect("localhost", "root", "", "vitalsync") || @$mysqli->real_connect("localhost", "root", "", "vitalsync_db")) {
+        if (@$mysqli->real_connect($dbHost, $dbUser, $dbPass, $dbName) || @$mysqli->real_connect($dbHost, $dbUser, $dbPass, "vitalsync_db")) {
             $res = @$mysqli->query("SELECT 1");
             if ($res) {
                 $dbOnline = true;
@@ -27,7 +32,7 @@ if ($mysqli) {
             }
             $mysqli->close();
         } else {
-            $dbError = $mysqli->connect_error ?: "Unable to connect to MySQL on localhost:3306";
+            $dbError = $mysqli->connect_error ?: "Unable to connect to MySQL on {$dbHost}:3306";
         }
     } catch (\Throwable $e) {
         $dbError = $e->getMessage();

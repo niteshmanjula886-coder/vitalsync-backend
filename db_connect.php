@@ -5,10 +5,10 @@ header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
 header("Content-Type: application/json; charset=UTF-8");
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(200); exit(); }
 
-$host = "localhost";
-$user = "root";
-$password = "";
-$database = "vitalsync";
+$host = getenv("DB_HOST") ?: "127.0.0.1";
+$user = getenv("DB_USER") ?: "root";
+$password = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
+$database = getenv("DB_NAME") ?: "vitalsync";
 
 // Connect using MySQLi with automatic fallback to vitalsync_db if needed
 try {

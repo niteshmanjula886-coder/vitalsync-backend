@@ -25,7 +25,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mysqli
+          extensions: mysqli, pdo_mysql, mbstring, json
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -38,6 +38,7 @@ jobs:
         run: |
           php -S 127.0.0.1:8000 -t . > /tmp/php.log 2>&1 &
           for i in $(seq 1 20); do curl -sf http://127.0.0.1:8000/check_connection.php && break; sleep 1; done
+          curl -sf http://127.0.0.1:8000/check_connection.php || (cat /tmp/php.log && exit 1)
       - name: Seed isolated test DB and run smoke tests
         run: |
           cd testing

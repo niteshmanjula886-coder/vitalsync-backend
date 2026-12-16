@@ -12,6 +12,14 @@ permissions:
 jobs:
   security:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: vitalsync
+        ports: [ '3306:3306' ]
+        options: --health-cmd="mysqladmin ping" --health-interval=10s --health-timeout=5s --health-retries=5
     steps:
       - uses: actions/checkout@v4
       - name: Checkout separate Web repository (vitalsync-web)
@@ -20,13 +28,22 @@ jobs:
           repository: niteshmanjula886-coder/vitalsync-web
           token: ${{ secrets.WEB_REPO_TOKEN || github.token }}
           path: web-app
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mysqli, pdo_mysql, mbstring, json
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
           cache: npm
           cache-dependency-path: testing/package-lock.json
+      - run: mysql --protocol=TCP -h 127.0.0.1 -u root vitalsync < vitalsync_clean.sql
       - run: cd web-app && npm audit --audit-level=critical || true
-      - run: cd testing && npm ci && cp .env.example .env && npm run setup && npm run test:security
+      - run: |
+          php -S 127.0.0.1:8000 -t . > /tmp/php.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:8000/check_connection.php && break; sleep 1; done
+          curl -sf http://127.0.0.1:8000/check_connection.php || (cat /tmp/php.log && exit 1)
+      - run: cd testing && npm ci && cp .env.example .env && npm run setup && API_BASE_URL=http://127.0.0.1:8000 npm run test:security
       - uses: actions/upload-artifact@v4
         if: always()
         with:

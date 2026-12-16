@@ -24,7 +24,11 @@ if (!isset($pdo) || !$pdo) {
     }
     if (!isset($pdo) || !$pdo) {
         try {
-            $pdo = new PDO("mysql:host=localhost;dbname=vitalsync;charset=utf8mb4", "root", "", [
+            $fallbackHost = getenv("DB_HOST") ?: "127.0.0.1";
+            $fallbackDb = getenv("DB_NAME") ?: "vitalsync";
+            $fallbackUser = getenv("DB_USER") ?: "root";
+            $fallbackPass = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
+            $pdo = new PDO("mysql:host={$fallbackHost};dbname={$fallbackDb};charset=utf8mb4", $fallbackUser, $fallbackPass, [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                 PDO::ATTR_EMULATE_PREPARES   => false,
