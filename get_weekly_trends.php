@@ -647,12 +647,12 @@ $workoutCount = 0;
 
 // A. workout_sessions
 $wsStmt = $conn->prepare(
-    "SELECT DATE(COALESCE(NULLIF(start_time, ''), date_string, created_at)) as log_date,
+    "SELECT DATE(COALESCE(start_time, date_string, created_at)) as log_date,
             SUM(steps) as day_steps, COUNT(*) as cnt
      FROM workout_sessions
      WHERE user_id = ?
-       AND DATE(COALESCE(NULLIF(start_time, ''), date_string, created_at)) BETWEEN ? AND ?
-     GROUP BY DATE(COALESCE(NULLIF(start_time, ''), date_string, created_at))"
+       AND DATE(COALESCE(start_time, date_string, created_at)) BETWEEN ? AND ?
+     GROUP BY DATE(COALESCE(start_time, date_string, created_at))"
 );
 if ($wsStmt) {
     $wsStmt->bind_param("iss", $userId, $weekStart, $weekEnd);

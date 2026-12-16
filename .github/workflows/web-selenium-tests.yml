@@ -51,14 +51,14 @@ jobs:
           php -S 127.0.0.1:8000 -t . > /tmp/php.log 2>&1 &
           for i in $(seq 1 20); do curl -sf http://127.0.0.1:8000/check_connection.php && break; sleep 1; done
           curl -sf http://127.0.0.1:8000/check_connection.php || (cat /tmp/php.log && exit 1)
-          cd web-app && VITE_API_BASE_URL=http://127.0.0.1:8000 npx vite --port 5173 --host 127.0.0.1 > /tmp/vite.log 2>&1 &
-          for i in $(seq 1 20); do curl -sf http://127.0.0.1:5173 && break; sleep 1; done
-          curl -sf http://127.0.0.1:5173 || (cat /tmp/vite.log && exit 1)
+          cd web-app && VITE_API_BASE_URL=http://127.0.0.1:8000 npx vite --port 5173 --host localhost > /tmp/vite.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf http://localhost:5173 && break; sleep 1; done
+          curl -sf http://localhost:5173 || (cat /tmp/vite.log && exit 1)
       - name: Seed synthetic QA user and run Selenium Web tests
         run: |
           cd testing
-          API_BASE_URL=http://127.0.0.1:8000 WEB_BASE_URL=http://127.0.0.1:5173 npm run seed
-          HEADLESS=true BROWSER=chrome API_BASE_URL=http://127.0.0.1:8000 WEB_BASE_URL=http://127.0.0.1:5173 npm run test:web
+          API_BASE_URL=http://127.0.0.1:8000 WEB_BASE_URL=http://localhost:5173 npm run seed
+          HEADLESS=true BROWSER=chrome API_BASE_URL=http://127.0.0.1:8000 WEB_BASE_URL=http://localhost:5173 npm run test:web
       - uses: actions/upload-artifact@v4
         if: always()
         with:

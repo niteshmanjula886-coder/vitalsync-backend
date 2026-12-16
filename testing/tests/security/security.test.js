@@ -145,8 +145,23 @@ describe('VitalSync Defensive Security Assessment Suite (SEC-001 to SEC-028)', f
 
   it('SEC-012: Verify no hardcoded cloud secret keys in Web React source', async () => {
     await runSec('SEC-012', 'Secrets Scan', 'web-app/src', 'No hardcoded cloud secrets in Web source', 'High', () => {
-      const apiSrc = fs.readFileSync(path.join(backendRoot, 'web-app/src/services/api.ts'), 'utf8');
-      expect(apiSrc).to.not.match(/sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{30,}/);
+      const srcRoot = path.join(backendRoot, 'web-app/src');
+      if (!fs.existsSync(srcRoot)) return 'web-app/src not present';
+      const walk = (dir) => {
+        let files = [];
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) files = files.concat(walk(full));
+          else if (/\.(ts|tsx|js|jsx)$/i.test(entry.name)) files.push(full);
+        }
+        return files;
+      };
+      const sourceFiles = walk(srcRoot);
+      expect(sourceFiles.length).to.be.greaterThan(0);
+      for (const f of sourceFiles) {
+        const content = fs.readFileSync(f, 'utf8');
+        expect(content, f).to.not.match(/sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z\-_]{30,}/);
+      }
     });
   });
 

@@ -317,7 +317,7 @@ if (!function_exists('resolveDailyStepsSnapshot')) {
                     COALESCE(SUM(duration_seconds), 0) AS total_sec,
                     COUNT(id) AS cnt
              FROM workout_sessions
-             WHERE user_id = ? AND DATE(COALESCE(NULLIF(start_time, ''), date_string, created_at)) = ?"
+             WHERE user_id = ? AND DATE(COALESCE(start_time, date_string, created_at)) = ?"
         );
         if ($wsStmt) {
             $wsStmt->bind_param("is", $userId, $targetDate);
