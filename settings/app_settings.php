@@ -218,7 +218,7 @@ if ($method === "POST" || $method === "PUT") {
     }
 
     $stmt->bind_param(
-        "iiiisiiiiiiiiiiisiiiiiiii",
+        "iiiisiiiiiiiiiiiisiiiiiiiii",
         $userId,
         $pushNotifs,
         $vitalAlerts,

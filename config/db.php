@@ -53,7 +53,7 @@ if (!$conn || $conn->connect_error) {
 }
 
 $conn->set_charset("utf8mb4");
-@$conn->query("SET SESSION sql_mode=(SELECT REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''))");
+@$conn->query("SET SESSION sql_mode=(SELECT REPLACE(REPLACE(REPLACE(@@sql_mode,'STRICT_TRANS_TABLES',''),'STRICT_ALL_TABLES',''),'ONLY_FULL_GROUP_BY',''))");
 
 // Ensure Master Backend Architecture relational integrity & user-scoped schema
 function initVitalSyncMasterSchema(mysqli $conn): void {

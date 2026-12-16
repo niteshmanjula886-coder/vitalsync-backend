@@ -156,7 +156,7 @@ describe('VitalSync Database Test Suite (DB-001 to DB-030)', function () {
       try {
         await conn.beginTransaction();
         const [ins] = await conn.query(
-          'INSERT INTO hydration_logs (user_id, volume_ml, intake_ml, target_ml, logged_date) VALUES (?, 300, 300, 2500, CURDATE())',
+          "INSERT INTO hydration_logs (user_id, volume_ml, intake_ml, target_ml, logged_date, date_string) VALUES (?, 300, 300, 2500, CURDATE(), DATE_FORMAT(CURDATE(), '%Y-%m-%d'))",
           [testUserId]
         );
         await conn.commit();
@@ -176,7 +176,7 @@ describe('VitalSync Database Test Suite (DB-001 to DB-030)', function () {
       try {
         await conn.beginTransaction();
         const [ins] = await conn.query(
-          'INSERT INTO hydration_logs (user_id, volume_ml, intake_ml, target_ml, logged_date) VALUES (?, 450, 450, 2500, CURDATE())',
+          "INSERT INTO hydration_logs (user_id, volume_ml, intake_ml, target_ml, logged_date, date_string) VALUES (?, 450, 450, 2500, CURDATE(), DATE_FORMAT(CURDATE(), '%Y-%m-%d'))",
           [testUserId]
         );
         insertedId = ins.insertId;
