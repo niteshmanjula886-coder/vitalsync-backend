@@ -147,14 +147,19 @@ if ($method === "POST") {
 
     // 2. Load conversation history (last 10 turns) scoped to this session before inserting user message
     $historyMessages = loadConversationHistory($conn, $userId, 10, $sessionId);
-    if (empty($historyMessages) && !empty($data["conversation_history"]) && is_array($data["conversation_history"])) {
-        $clientHist = array_slice($data["conversation_history"], -10);
+    $clientHistoryRaw = $data["conversation_history"] ?? $data["history"] ?? null;
+    if (!empty($clientHistoryRaw) && is_array($clientHistoryRaw)) {
+        $clientHist = array_slice($clientHistoryRaw, -10);
+        $parsedClientHist = [];
         foreach ($clientHist as $ch) {
             if (!is_array($ch)) continue;
             $cText = trim((string)($ch["content"] ?? ""));
-            if (isFallbackOrErrorMessage($cText)) continue;
+            if ($cText === "" || isFallbackOrErrorMessage($cText)) continue;
             $cRole = (strtolower(trim((string)($ch["role"] ?? "user"))) === "assistant") ? "assistant" : "user";
-            $historyMessages[] = ["role" => $cRole, "content" => $cText];
+            $parsedClientHist[] = ["role" => $cRole, "content" => $cText];
+        }
+        if (!empty($parsedClientHist)) {
+            $historyMessages = $parsedClientHist;
         }
     }
 

@@ -3,8 +3,8 @@
 require_once __DIR__ . "/../config/auth_middleware.php";
 require_once __DIR__ . "/ifct_usda_engine.php";
 
-$userId = resolveUserIdOrDie($conn, true);
 $method = $_SERVER["REQUEST_METHOD"];
+$userId = ($method === "GET") ? resolveOptionalUserId($conn) : resolveUserIdOrDie($conn, false);
 
 if ($method === "GET") {
     $q = trim($_GET["q"] ?? $_GET["search"] ?? "");

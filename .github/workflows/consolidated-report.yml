@@ -1,0 +1,26 @@
+name: Consolidated Report
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  consolidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: testing/package-lock.json
+      - run: cd testing && npm ci && npm run report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: consolidated-reports
+          path: |
+            testing/reports/excel/MASTER_SOFTWARE_TEST_REPORT.xlsx
+            testing/reports/html/index.html
+            testing/reports/junit/test-results.xml

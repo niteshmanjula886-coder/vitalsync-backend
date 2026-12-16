@@ -89,6 +89,13 @@ function getOllamaCandidateUrls(): array {
  * Checks if local or adaptable Ollama daemon is reachable.
  */
 function isOllamaReachable(&$resolvedBaseUrl = null) {
+    static $cachedReachable = null;
+    static $cachedUrl = null;
+    if ($cachedReachable !== null) {
+        $resolvedBaseUrl = $cachedUrl;
+        return $cachedReachable;
+    }
+
     $candidates = getOllamaCandidateUrls();
     foreach ($candidates as $candidate) {
         $target = rtrim($candidate, "/");
@@ -96,30 +103,36 @@ function isOllamaReachable(&$resolvedBaseUrl = null) {
             $ch = curl_init($target . "/");
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_TIMEOUT => 3,
-                CURLOPT_CONNECTTIMEOUT => 2,
+                CURLOPT_TIMEOUT_MS => 500,
+                CURLOPT_CONNECTTIMEOUT_MS => 300,
                 CURLOPT_NOBODY => true
             ]);
             curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             curl_close($ch);
             if ($httpCode >= 200 && $httpCode < 400) {
+                $cachedReachable = true;
+                $cachedUrl = $target;
                 $resolvedBaseUrl = $target;
                 return true;
             }
+            continue;
         }
         $errno = 0;
         $errstr = "";
         $parsed = parse_url($target);
         $host = $parsed["host"] ?? "127.0.0.1";
         $port = (int)($parsed["port"] ?? 11434);
-        $sock = @fsockopen($host, $port, $errno, $errstr, 2);
+        $sock = @fsockopen($host, $port, $errno, $errstr, 0.3);
         if ($sock) {
             fclose($sock);
+            $cachedReachable = true;
+            $cachedUrl = $target;
             $resolvedBaseUrl = $target;
             return true;
         }
     }
+    $cachedReachable = false;
     return false;
 }
 

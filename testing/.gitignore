@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.local
+reports/excel/*.xlsx
+reports/excel/~$*.xlsx
+reports/html/*.html
+reports/json/*.json
+reports/junit/*.xml
+reports/screenshots/**/*.png
+reports/logs/*.json
+reports/logs/*.log
+reports/performance/*.json
+reports/security/*.json
+~$*.xlsx
+npm-debug.log*

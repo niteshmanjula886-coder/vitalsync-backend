@@ -1,0 +1,58 @@
+name: Android Appium Tests
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 2 * * 0'
+
+permissions:
+  contents: read
+
+jobs:
+  android-appium:
+    runs-on: macos-14
+    steps:
+      - name: Checkout backend + testing framework
+        uses: actions/checkout@v4
+        with:
+          path: backend
+      - name: Checkout Android app repository
+        uses: actions/checkout@v4
+        with:
+          repository: niteshmanjula886-coder/vitalsync
+          token: ${{ secrets.ANDROID_REPO_TOKEN || github.token }}
+          path: android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: backend/testing/package-lock.json
+      - name: Build Android Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Setup testing framework & Appium UiAutomator2
+        run: |
+          cd backend/testing
+          npm ci && cp .env.example .env && npm run setup
+          npx appium driver install uiautomator2 || true
+      - name: Run Appium tests on Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: arm64-v8a
+          script: |
+            npx --prefix backend/testing appium --port 4723 > /tmp/appium.log 2>&1 &
+            sleep 5
+            cd backend/testing
+            ANDROID_APP_PATH="$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" npm run test:android
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-appium-reports
+          path: backend/testing/reports/

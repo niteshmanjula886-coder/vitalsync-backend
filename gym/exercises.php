@@ -2,8 +2,8 @@
 
 require_once __DIR__ . "/../config/auth_middleware.php";
 
-$userId = resolveUserIdOrDie($conn, true);
 $method = $_SERVER["REQUEST_METHOD"];
+$userId = ($method === "GET") ? resolveOptionalUserId($conn) : resolveUserIdOrDie($conn, false);
 
 if ($method === "GET") {
     // Return default exercises (user_id IS NULL) + user's custom exercises (user_id = $userId)

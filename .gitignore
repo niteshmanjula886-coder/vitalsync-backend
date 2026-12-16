@@ -11,11 +11,17 @@ build/
 
 # Environment overrides & logs
 .env
+**/.env
 .env.local
 .env.*.local
 *.log
 npm-debug.log*
 yarn-error.log*
+
+# Testing generated reports, screenshots & Excel lock files
+testing/reports/
+~$*.xlsx
+**/~$*.xlsx
 
 # PHP / Composer dependencies
 vendor/

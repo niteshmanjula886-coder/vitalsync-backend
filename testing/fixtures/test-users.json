@@ -1,0 +1,12 @@
+{
+  "standardUser": {
+    "name": "VitalSync QA User",
+    "email": "qa.autotest@vitalsync.test",
+    "password": "QaVitalSync#2026!"
+  },
+  "adminUser": {
+    "name": "VitalSync QA Admin",
+    "email": "qa.admin@vitalsync.test",
+    "password": "QaAdminSync#2026!"
+  }
+}

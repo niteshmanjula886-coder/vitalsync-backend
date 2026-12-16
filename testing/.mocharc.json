@@ -1,0 +1,8 @@
+{
+  "timeout": 30000,
+  "slow": 5000,
+  "bail": false,
+  "recursive": true,
+  "reporter": "spec",
+  "require": ["./config/mocha-setup.js"]
+}

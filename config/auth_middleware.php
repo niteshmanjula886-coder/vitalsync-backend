@@ -127,18 +127,47 @@ function resolveUserIdOrDie($conn, $allowGuestFallback = false) {
         }
     }
 
-    // If fallback is enabled (for local testing with primary user when unspecified)
-    if ($allowGuestFallback) {
-        $check = $conn->query("SELECT id FROM users ORDER BY id ASC LIMIT 1");
-        if ($check && $row = $check->fetch_assoc()) {
-            return (int)$row["id"];
-        }
-    }
-
     respondJson(401, [
         "success" => false,
-        "message" => "Unauthorized: Please provide a valid user_id or email via header, query parameter, or request body"
+        "message" => "Unauthorized: Please provide a valid user_id, email, or active session"
     ]);
+}
+
+function resolveOptionalUserId($conn): int {
+    $userId = 0;
+    $email = "";
+    if (isset($_GET["user_id"]) && is_numeric($_GET["user_id"])) {
+        $userId = (int)$_GET["user_id"];
+    } elseif (isset($_GET["email"]) && filter_var($_GET["email"], FILTER_VALIDATE_EMAIL)) {
+        $email = strtolower(trim($_GET["email"]));
+    } elseif (session_status() === PHP_SESSION_ACTIVE) {
+        if (!empty($_SESSION["user_id"]) && is_numeric($_SESSION["user_id"])) {
+            $userId = (int)$_SESSION["user_id"];
+        } elseif (!empty($_SESSION["email"]) && filter_var($_SESSION["email"], FILTER_VALIDATE_EMAIL)) {
+            $email = strtolower(trim((string)$_SESSION["email"]));
+        }
+    }
+    if ($userId > 0) {
+        $stmt = $conn->prepare("SELECT id FROM users WHERE id = ? LIMIT 1");
+        if ($stmt) {
+            $stmt->bind_param("i", $userId);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if ($row) return (int)$row["id"];
+        }
+    }
+    if ($email !== "") {
+        $stmt = $conn->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
+        if ($stmt) {
+            $stmt->bind_param("s", $email);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if ($row) return (int)$row["id"];
+        }
+    }
+    return 0;
 }
 
 if (!function_exists("evaluateBloodPressure")) {
