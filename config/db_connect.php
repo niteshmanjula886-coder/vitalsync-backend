@@ -25,12 +25,14 @@ $options = [
 try {
     $dsn = "mysql:host=$host;dbname=$db;charset=$charset";
     $pdo = new PDO($dsn, $user, $pass, $options);
+    @$pdo->exec("SET SESSION sql_mode=(SELECT REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''))");
     ensureVitalSyncCloudSyncSchema($pdo);
 } catch (\PDOException $e) {
     try {
         $db = "vitalsync_db";
         $dsn = "mysql:host=$host;dbname=$db;charset=$charset";
         $pdo = new PDO($dsn, $user, $pass, $options);
+        @$pdo->exec("SET SESSION sql_mode=(SELECT REPLACE(@@sql_mode,'ONLY_FULL_GROUP_BY',''))");
         ensureVitalSyncCloudSyncSchema($pdo);
     } catch (\PDOException $e2) {
         http_response_code(500);
