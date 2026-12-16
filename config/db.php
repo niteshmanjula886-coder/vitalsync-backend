@@ -2,10 +2,10 @@
 
 date_default_timezone_set("Asia/Kolkata");
 
-$host = "localhost";
-$username = "root";
-$password = "";
-$database = "vitalsync";
+$host = getenv("DB_HOST") ?: "127.0.0.1";
+$username = getenv("DB_USER") ?: "root";
+$password = getenv("DB_PASS") !== false ? getenv("DB_PASS") : "";
+$database = getenv("DB_NAME") ?: "vitalsync";
 
 function respondDbConnectionError($detail = "") {
     if ($detail !== "") {

@@ -14,7 +14,7 @@ async function createWebDriver(browserOverride = null, viewport = { width: 1366,
 
   if (browser === 'edge') {
     const opts = new edge.Options();
-    if (config.headless) opts.addArguments('--headless=new', '--disable-gpu', '--no-sandbox');
+    if (config.headless) opts.addArguments('--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage');
     opts.addArguments(`--window-size=${viewport.width},${viewport.height}`);
     builder = builder.forBrowser('MicrosoftEdge').setEdgeOptions(opts);
   } else if (browser === 'firefox') {
@@ -24,7 +24,7 @@ async function createWebDriver(browserOverride = null, viewport = { width: 1366,
     builder = builder.forBrowser('firefox').setFirefoxOptions(opts);
   } else {
     const opts = new chrome.Options();
-    if (config.headless) opts.addArguments('--headless=new', '--disable-gpu', '--no-sandbox');
+    if (config.headless) opts.addArguments('--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage');
     opts.addArguments(`--window-size=${viewport.width},${viewport.height}`);
     builder = builder.forBrowser('chrome').setChromeOptions(opts);
   }
