@@ -131,18 +131,22 @@ if ($avgHr === null) {
     }
 }
 if ($avgHr === null) {
-    $hrRecent = $conn->prepare("SELECT bpm FROM heart_rate_logs WHERE user_id = ? AND bpm > 0 ORDER BY id DESC LIMIT 1");
-    if ($hrRecent) {
-        $hrRecent->bind_param("i", $userId);
-        $hrRecent->execute();
-        $hrRecRow = $hrRecent->get_result()->fetch_assoc();
-        $hrRecent->close();
-        if ($hrRecRow && !empty($hrRecRow["bpm"])) {
-            $avgHr = round((float)$hrRecRow["bpm"]);
-            $minHr = $avgHr;
-            $maxHr = $avgHr;
-            $hrCount = 1;
+    try {
+        $hrRecent = $conn->prepare("SELECT bpm FROM heart_rate_logs WHERE user_id = ? AND bpm > 0 ORDER BY id DESC LIMIT 1");
+        if ($hrRecent) {
+            $hrRecent->bind_param("i", $userId);
+            $hrRecent->execute();
+            $hrRecRow = $hrRecent->get_result()->fetch_assoc();
+            $hrRecent->close();
+            if ($hrRecRow && !empty($hrRecRow["bpm"])) {
+                $avgHr = round((float)$hrRecRow["bpm"]);
+                $minHr = $avgHr;
+                $maxHr = $avgHr;
+                $hrCount = 1;
+            }
         }
+    } catch (\Throwable $e) {
+        // Optional legacy heart_rate_logs table may not exist on fresh schemas
     }
 }
 
